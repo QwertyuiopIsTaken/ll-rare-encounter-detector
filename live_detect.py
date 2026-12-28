@@ -15,7 +15,7 @@ import numpy as np
 from audio_utils import resample_audio, save_audio
 from features import rms
 from inference import ShimmerDetector
-from run_automation import select_click_position, validate_interval
+from run_automation import select_click_position, validate_interval, CursorMotion
 from encounters import EncounterOnset, EncounterPolicy, parse_names, EncounterJournal
 from name_vision import make_engine, vision_worker
 
@@ -79,7 +79,7 @@ def main():
     parser.add_argument("--event-audio", type=Path, default=Path("runtime/detected.wav"))
     parser.add_argument("--auto-run", action="store_true", help="Click a user-selected position while shimmer is absent")
     parser.add_argument("--click-position", nargs=2, type=int, metavar=("X", "Y"), help="Use coordinates instead of the click-to-select overlay")
-    parser.add_argument("--run-delay", type=float, default=3.0, help="Seconds from encounter sound onset to its single click (3 to 20)")
+    parser.add_argument("--run-delay", type=float, default=4.0, help="Seconds from encounter sound onset to its first click (4 to 20)")
     parser.add_argument("--settings", type=Path, help="GUI automation settings JSON")
     args = parser.parse_args()
     try:
@@ -110,6 +110,7 @@ def main():
     latch = DetectionLatch(detector.threshold, args.hits, args.min_rms)
     journal = EncounterJournal(args.stop_file.parent / "encounters.jsonl")
     policy = None
+    motion = CursorMotion()
     settings = json.loads(args.settings.read_text(encoding="utf-8")) if args.settings else {}
     verify_names = settings.get("verify_names", False)
     protected = parse_names(settings.get("stop_names", ""))
@@ -207,6 +208,10 @@ def main():
                     return
                 fresh = now - captured_at < 0.5 and chunks.empty() and errors.empty() and not stopped.is_set()
                 noise = onset_gate.update(rms(block), captured_at - len(block) / args.capture_rate)
+                if noise:
+                    if policy.cancel_backup():
+                        print(json.dumps(journal.record("backup_cancelled", reason="New encounter sound")), flush=True)
+                    motion.reset()
                 if noise and fresh:
                     encounter_id = policy.begin(captured_at - len(block) / args.capture_rate)
                     if encounter_id is not None:
@@ -225,13 +230,19 @@ def main():
                         policy.verify(encounter_id, outcome, observed)
                         print(json.dumps(journal.name_read(outcome, name) | {"outcome": outcome}), flush=True)
                 safe = fresh and score < detector.threshold and latch.consecutive == 0
-                action = policy.decide(time.monotonic(), safe, score >= detector.threshold)
+                cursor_ready = motion.tick(ag, click_position, policy.next_due, time.monotonic()) if safe else False
+                action = policy.decide(time.monotonic(), safe, score >= detector.threshold, cursor_ready)
                 if action == "pause":
                     stop_event("paused", "Click skipped: shimmer suspicion, audio backlog, or overdue deadline")
                     return
-                if action == "click":
-                    ag.click(*click_position)
-                    print(json.dumps(journal.record("run_clicked", position=click_position)), flush=True)
+                if action in ("click", "backup_click"):
+                    ag.click(_pause=False)
+                    backup = action == "backup_click"
+                    policy.clicked(time.monotonic(), backup=backup)
+                    motion.reset()
+                    print(json.dumps(journal.record("run_clicked", position=click_position, click_number=2 if backup else 1)), flush=True)
+                    if not backup:
+                        print(json.dumps(journal.record("backup_scheduled", delay=5)), flush=True)
     except KeyboardInterrupt:
         print("Monitoring stopped by user.", flush=True)
     finally:

@@ -26,7 +26,7 @@ class EncounterIntegrationTests(unittest.TestCase):
             with self.subTest(label=label):
                 stream = np.concatenate([np.zeros(sr * 2, dtype=np.float32), audio,
                                          np.zeros(sr * 6, dtype=np.float32)])
-                gate, policy = EncounterOnset(), EncounterPolicy(3, False)
+                gate, policy = EncounterOnset(), EncounterPolicy(4, False)
                 latch, clicks, ended = DetectionLatch(detector.threshold), [], None
                 for end in range(sr // 5, len(stream) + 1, sr // 5):
                     now = end / sr
@@ -48,7 +48,7 @@ class EncounterIntegrationTests(unittest.TestCase):
                         break
                 if label == "normal":
                     self.assertEqual(len(clicks), 1)
-                    self.assertAlmostEqual(clicks[0], 5.0, places=1)
+                    self.assertAlmostEqual(clicks[0], 6.0, places=1)
                 else:
                     self.assertEqual(clicks, [])
                     self.assertEqual(ended, "shimmer")

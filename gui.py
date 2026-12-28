@@ -30,7 +30,7 @@ class AutomationGUI:
         self.messages = queue.Queue()
         self.status = tk.StringVar(value="Stopped")
         self.location = tk.StringVar(value="No location selected")
-        self.interval = tk.StringVar(value="3.0")
+        self.interval = tk.StringVar(value="4.0")
         self.score = tk.StringVar(value="Shimmer score: —")
         window.title("Shimmer Detector")
         window.resizable(False, False)
@@ -41,9 +41,9 @@ class AutomationGUI:
         self.select_button.grid(row=1, column=0, sticky="ew", padx=(0, 12))
         ttk.Label(frame, textvariable=self.location).grid(row=1, column=1, sticky="w")
         ttk.Label(frame, text="Delay after encounter (seconds)").grid(row=2, column=0, sticky="w", pady=(15, 4))
-        self.interval_box = ttk.Spinbox(frame, from_=3, to=20, increment=0.1, textvariable=self.interval, width=12)
+        self.interval_box = ttk.Spinbox(frame, from_=4, to=20, increment=0.1, textvariable=self.interval, width=12)
         self.interval_box.grid(row=2, column=1, sticky="w", pady=(15, 4))
-        ttk.Label(frame, text="One click per sound onset. Delay: 3-20 seconds. Scan starts 1 second before click.").grid(row=3, column=0, columnspan=2, sticky="w")
+        ttk.Label(frame, text="Delay: 4-20 seconds. One backup click after 5 seconds.").grid(row=3, column=0, columnspan=2, sticky="w")
         self.region_label = tk.StringVar(value="No name region selected")
         self.region_button = ttk.Button(frame, text="Select name rectangle", command=self.select_region)
         self.region_button.grid(row=4, column=0, sticky="ew", pady=10, padx=(0, 12))
@@ -107,7 +107,7 @@ class AutomationGUI:
             data = json.loads((ROOT / "runtime/automation.json").read_text(encoding="utf-8"))
             self.position = data.get("position")
             self.region = data.get("name_region")
-            self.interval.set(str(max(3.0, min(20.0, float(data.get("delay", 3.0))))))
+            self.interval.set(str(max(4.0, min(20.0, float(data.get("delay", 4.0))))))
             self.noise_db.set(data.get("noise_db", "-38"))
             self.verify_names.set(data.get("verify_names", True))
             self.names_box.insert("1.0", data.get("stop_names", ""))
@@ -204,6 +204,12 @@ class AutomationGUI:
                 self.status.set(self.activity)
             if kind == "run_clicked":
                 self.activity = "Clicked once — waiting for the next encounter"
+                self.status.set(self.activity)
+            if kind == "backup_scheduled":
+                self.activity = "First click sent — backup click in 5 seconds unless a new encounter is heard"
+                self.status.set(self.activity)
+            if kind == "backup_cancelled":
+                self.activity = "New encounter heard — backup click cancelled"
                 self.status.set(self.activity)
             if kind in ("legendary", "paused"):
                 self.detected = True

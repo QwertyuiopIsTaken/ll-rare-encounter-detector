@@ -60,14 +60,28 @@ class EncounterOnset:
 
 
 class EncounterPolicy:
-    def __init__(self, delay=3.0, verify_names=True):
+    def __init__(self, delay=4.0, verify_names=True):
         self.delay = validate_interval(delay)
         self.verify_names = verify_names
         self.pending = None
         self.serial = 0
         self.rearm_after = 0
+        self.backup_due = None
+
+    @property
+    def next_due(self):
+        return self.pending["due"] if self.pending else self.backup_due
+
+    def cancel_backup(self):
+        cancelled = self.backup_due is not None
+        self.backup_due = None
+        return cancelled
+
+    def clicked(self, now, backup=False):
+        self.backup_due = None if backup else now + 5.0
 
     def begin(self, onset):
+        self.cancel_backup()
         if self.pending is not None or onset < self.rearm_after:
             return None
         self.serial += 1
@@ -80,8 +94,18 @@ class EncounterPolicy:
             if outcome == "legendary":
                 self.pending["suspected"] = True
 
-    def decide(self, now, audio_safe, suspicious=False):
+    def decide(self, now, audio_safe, suspicious=False, cursor_ready=True):
+        if suspicious:
+            self.cancel_backup()
         if not self.pending:
+            if self.backup_due is not None and now >= self.backup_due:
+                if now > self.backup_due + 0.35 or not audio_safe:
+                    self.cancel_backup()
+                    return "pause"
+                if not cursor_ready:
+                    return "wait"
+                self.cancel_backup()
+                return "backup_click"
             return "wait"
         event = self.pending
         event["suspected"] |= suspicious
@@ -90,6 +114,8 @@ class EncounterPolicy:
         if (now > event["due"] + 0.35 or not audio_safe
                 or event["suspected"]):
             return "pause"
+        if not cursor_ready:
+            return "wait"
         self.pending = None
         self.rearm_after = now + 1.0
         return "click"

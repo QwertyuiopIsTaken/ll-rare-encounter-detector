@@ -13,10 +13,49 @@ from name_vision import read_name, vision_loop, vision_worker
 
 
 class EncounterTests(unittest.TestCase):
+    def test_backup_is_five_seconds_after_actual_first_click_and_does_not_chain(self):
+        policy = EncounterPolicy(4)
+        policy.begin(10)
+        self.assertEqual(policy.decide(14, True), "click")
+        policy.clicked(14.1)
+        self.assertAlmostEqual(policy.next_due, 19.1)
+        self.assertEqual(policy.decide(19, True), "wait")
+        self.assertEqual(policy.decide(19.1, True), "backup_click")
+        policy.clicked(19.1, backup=True)
+        self.assertEqual(policy.decide(30, True), "wait")
+
+    def test_new_encounter_at_backup_deadline_cancels_backup(self):
+        policy = EncounterPolicy(4)
+        policy.begin(10)
+        policy.decide(14, True)
+        policy.clicked(14)
+        self.assertEqual(policy.begin(19), 2)
+        self.assertEqual(policy.decide(19, True), "wait")
+        self.assertEqual(policy.next_due, 23)
+
+    def test_suspected_shimmer_or_stale_audio_cannot_dispatch_backup(self):
+        policy = EncounterPolicy(4)
+        policy.clicked(10)
+        self.assertEqual(policy.decide(14, False, suspicious=True), "wait")
+        self.assertIsNone(policy.backup_due)
+        policy.clicked(10)
+        self.assertEqual(policy.decide(15, False), "pause")
+        policy.clicked(10)
+        self.assertEqual(policy.decide(15.5, True), "pause")
+
+    def test_cursor_must_be_ready_before_either_click(self):
+        policy = EncounterPolicy(4)
+        policy.begin(10)
+        self.assertEqual(policy.decide(14, True, cursor_ready=False), "wait")
+        self.assertEqual(policy.decide(14.2, True), "click")
+        policy.clicked(14.2)
+        self.assertEqual(policy.decide(19.2, True, cursor_ready=False), "wait")
+        self.assertEqual(policy.decide(19.3, True), "backup_click")
+
     def test_delay_and_automatic_scan_time(self):
-        self.assertEqual(scan_delay(3), 2)
+        self.assertEqual(scan_delay(4), 3)
         self.assertEqual(scan_delay(20), 19)
-        for value in (2.9, 20.1, float("nan")):
+        for value in (3.9, 20.1, float("nan")):
             with self.assertRaises(ValueError): scan_delay(value)
 
     def test_no_click_without_onset_and_one_click_at_requested_time(self):
@@ -30,28 +69,28 @@ class EncounterTests(unittest.TestCase):
 
     def test_unlisted_unreadable_and_missing_ocr_do_not_block_click(self):
         for outcome in ("not_listed", "unreadable", None):
-            policy = EncounterPolicy(3)
+            policy = EncounterPolicy(4)
             event = policy.begin(10)
             if outcome: policy.verify(event, outcome, 12.9)
-            self.assertEqual(policy.decide(13, True), "click")
+            self.assertEqual(policy.decide(14, True), "click")
 
     def test_shimmer_and_late_or_backlogged_audio_still_block(self):
-        for now, safe, suspicious in ((13, True, True), (13.5, True, False), (13, False, False)):
-            policy = EncounterPolicy(3)
+        for now, safe, suspicious in ((14, True, True), (14.5, True, False), (14, False, False)):
+            policy = EncounterPolicy(4)
             policy.begin(10)
             self.assertEqual(policy.decide(now, safe, suspicious), "pause")
-        policy = EncounterPolicy(3)
+        policy = EncounterPolicy(4)
         event = policy.begin(10)
         policy.verify(event, "legendary")
-        self.assertEqual(policy.decide(13, True), "pause")
+        self.assertEqual(policy.decide(14, True), "pause")
 
     def test_stale_legendary_result_does_not_affect_next_encounter(self):
-        policy = EncounterPolicy(3)
+        policy = EncounterPolicy(4)
         policy.begin(10)
-        policy.decide(13, True)
+        policy.decide(14, True)
         event = policy.begin(15)
         policy.verify(event - 1, "legendary")
-        self.assertEqual(policy.decide(18, True), "click")
+        self.assertEqual(policy.decide(19, True), "click")
 
     def test_noise_requires_quiet_and_does_not_repeat_during_call(self):
         gate = EncounterOnset()
