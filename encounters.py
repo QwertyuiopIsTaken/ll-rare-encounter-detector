@@ -91,7 +91,7 @@ class EncounterPolicy:
 
     def verify(self, encounter_id, outcome, completed_at=None):
         if self.pending and self.pending["id"] == encounter_id:
-            if outcome == "legendary":
+            if outcome in ("legendary", "corrupted"):
                 self.pending["suspected"] = True
 
     def decide(self, now, audio_safe, suspicious=False, cursor_ready=True):

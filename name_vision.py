@@ -3,6 +3,7 @@ import queue
 import time
 
 from encounters import classify_name
+from header_color import purple_header_stats
 
 
 def make_engine():
@@ -24,7 +25,8 @@ def read_name(engine, image):
     return result[0][0], float(result[0][1])
 
 
-def vision_loop(region, protected, requests, results, stopped, engine):
+def vision_loop(region, protected, requests, results, stopped, engine,
+                detect_corrupted=False, read_names=True):
     import mss
     import numpy as np
     with mss.mss() as screen:
@@ -41,6 +43,11 @@ def vision_loop(region, protected, requests, results, stopped, engine):
                 if stopped.is_set() or time.monotonic() >= due:
                     break
                 image = np.asarray(screen.grab(region))[:, :, :3].copy()
+                if detect_corrupted and purple_header_stats(image)["detected"]:
+                    results.put((encounter_id, "corrupted", "", time.monotonic()))
+                    break
+                if not read_names:
+                    continue
                 text, confidence = read_name(engine, image)
                 outcome, name = classify_name(text, confidence, protected)
                 results.put((encounter_id, outcome, name, time.monotonic()))

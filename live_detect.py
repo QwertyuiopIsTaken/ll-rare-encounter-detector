@@ -113,14 +113,17 @@ def main():
     motion = CursorMotion()
     settings = json.loads(args.settings.read_text(encoding="utf-8")) if args.settings else {}
     verify_names = settings.get("verify_names", False)
+    detect_corrupted = settings.get("detect_corrupted", False)
+    screen_checks = verify_names or detect_corrupted
     protected = parse_names(settings.get("stop_names", ""))
     requests, vision_results = queue.Queue(maxsize=1), queue.Queue()
     vision_thread = None
     engine = None
     onset_gate = EncounterOnset(float(settings.get("noise_db", -38)))
-    if verify_names:
+    if screen_checks:
         if not settings.get("name_region"):
-            parser.error("Name reading requires a selected region")
+            parser.error("Name/color checks require a selected name-header region")
+    if verify_names:
         engine = make_engine()  # Fail before recording or clicking if OCR is unavailable.
     if args.auto_run:
         import pyautogui as ag
@@ -146,14 +149,15 @@ def main():
     print(f"Monitoring {speaker.name}; window={detector.config.seconds}s, "
           f"hop={args.hop}s, threshold={detector.threshold:.6f}, hits={args.hits}", flush=True)
     worker.start()
-    if args.auto_run and verify_names:
+    if args.auto_run and screen_checks:
         vision_thread = threading.Thread(target=vision_worker,
-            args=(settings["name_region"], protected, requests, vision_results, stopped, engine), daemon=True)
+            args=(settings["name_region"], protected, requests, vision_results, stopped, engine,
+                  detect_corrupted, verify_names), daemon=True)
         vision_thread.start()
 
     def stop_event(kind, reason, name=""):
         if name and journal.current:
-            journal.name_read("legendary", name)
+            journal.name_read(kind, name)
         event = journal.record(kind, reason=reason, score=score)
         args.stop_file.parent.mkdir(parents=True, exist_ok=True)
         with args.stop_file.open("x", encoding="utf-8") as flag:
@@ -216,7 +220,7 @@ def main():
                     encounter_id = policy.begin(captured_at - len(block) / args.capture_rate)
                     if encounter_id is not None:
                         print(json.dumps(journal.begin(encounter_id) | {"delay": args.run_delay, "scan_delay": args.run_delay - 1}), flush=True)
-                        if verify_names:
+                        if screen_checks:
                             requests.put_nowait((encounter_id, policy.pending["onset"], policy.pending["due"]))
                 while not vision_results.empty():
                     encounter_id, outcome, name, observed = vision_results.get_nowait()
@@ -224,6 +228,9 @@ def main():
                         stop_event("paused", "Name verification error: " + name)
                         return
                     if journal.current and encounter_id == journal.current["id"]:
+                        if outcome == "corrupted":
+                            stop_event("corrupted", "Purple name-header background detected")
+                            return
                         if outcome == "legendary":
                             stop_event("legendary", "Name matched stop list", name)
                             return

@@ -44,7 +44,7 @@ def select_name_region(parent):
     canvas = tk.Canvas(overlay, bg="black", cursor="crosshair", highlightthickness=0)
     canvas.pack(fill="both", expand=True)
     canvas.create_text(30, 30, anchor="nw", fill="white", font=("Segoe UI", 18),
-                       text="Drag a rectangle around the animal NAME ONLY. Escape cancels.")
+                       text="Drag around the name HEADER, including its colored background. Escape cancels.")
     rectangle = [None]
 
     def begin(event):

@@ -100,7 +100,7 @@ python main.py
 ```
 
 1. Select the click location (usually Run).
-2. Select the name rectangle around **only the animal name**.
+2. Select the name-header rectangle around the animal name and its colored background.
 3. Enter names to stop for in the textbox, one per line or comma-separated. An empty list is allowed for name logging without name-based stopping.
 4. Set **Delay after encounter**, from **4 to 20 seconds** (default 4). Press Start.
 
@@ -111,6 +111,12 @@ After 0.6 seconds of quiet, a volume rise above the encounter threshold schedule
 After the first click actually completes, a **single backup click** is scheduled **5 seconds later** at the same location. This retries Run if an ability hid the button during the first click. Any new detected encounter sound cancels the backup immediately, including when the sound and backup deadline occur in the same processing cycle. Shimmer suspicion cancels the backup, and confirmed shimmer or a protected-name match stops all automation. A stale audio stream or overdue backup never causes a catch-up click. The backup does not schedule a third click. Logs include `backup_scheduled`, `backup_cancelled`, and `click_number` (1 or 2).
 
 Before either click, the cursor moves toward the target in visible steps over roughly 0.5 seconds and hovers there for at least 0.1 seconds. Movement begins around 0.8 seconds before the scheduled click and is advanced by the audio loop without a blocking sleep. This lets the game update the hover cursor while audio monitoring continues. New encounters cancel backup movement as well as the backup click. If the pointer cannot arrive before the deadline, the program pauses instead of clicking late. Do not manually move the pointer during a scheduled click.
+
+Enable **Stop on corrupted animals (purple header)** in the GUI to detect the purple header shown in the supplied example. This setting is saved and is off by default. Select the header strip containing the animal name **and its colored background**, excluding the health/energy bars and level area. The same rectangle is used for OCR and color detection. Normal blue headers do not trigger this check.
+
+The color check runs on each scheduled name-region capture, starting one second before the first click. It requires purple to cover at least 30% of the selected rectangle and at least 65% of its sufficiently saturated, non-dark pixels. White lettering and dark scenery are excluded from the color comparison. It runs before OCR and can independently stop an animal that makes no shimmer or whose name is unreadable. Name reading can be disabled while purple detection remains enabled; no OCR model is loaded in that mode. A corrupted detection stops the process, preventing both first and backup clicks, saves `runtime/STOP.json`, and logs an event with `event: "corrupted"`. The logged name can be unknown if color detection stops the process before any OCR read.
+
+Color thresholds were tested against the supplied purple/blue header images and brightness variants. Other lighting, filters, or an incorrectly selected region require an in-game check. Reselect the region if it contains only letters or includes large unrelated areas.
 
 The OCR worker captures only the selected rectangle and takes up to four reads in the final second before clicking. Images stay local. A name stops automation **only if it exactly matches a GUI stop-list entry after normalization** (capitalization, spacing and punctuation are ignored). Fuzzy near-matches are no longer used. There is no known-name catalog or ordinary-name approval step. Unknown, low-confidence, inconsistent, unreadable, or missing OCR results do not block the scheduled click. If a protected name is not read correctly, it cannot stop automation. The retired `assets/known-names.txt` file is not used; any existing local copy is preserved and ignored by Git.
 
@@ -126,7 +132,7 @@ The CLI equivalent using saved GUI settings is:
 python live_detect.py --auto-run --settings runtime/automation.json --click-position 1000 750 --run-delay 5
 ```
 
-CLI coordinates and click delay come from the arguments. The settings supply the name region, stop-list text, name-check toggle and noise threshold. Without a settings file, automation is audio-only; without `--auto-run`, the CLI only monitors audio. Ctrl+C stops the CLI and PyAutoGUI's corner fail-safe remains enabled. In-game OCR accuracy and transition timing require manual testing.
+CLI coordinates and click delay come from the arguments. The settings supply the name region, stop-list text, name-check toggle and noise threshold. The purple-header toggle is independent of name reading. Without a settings file, automation is audio-only; without `--auto-run`, the CLI only monitors audio. Ctrl+C stops the CLI and PyAutoGUI's corner fail-safe remains enabled. In-game OCR accuracy and transition timing require manual testing.
 
 ## Checks
 

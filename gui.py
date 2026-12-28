@@ -51,6 +51,9 @@ class AutomationGUI:
         self.verify_names = tk.BooleanVar(value=True)
         self.verify_box = ttk.Checkbutton(frame, text="Read names and stop on matches from the list", variable=self.verify_names)
         self.verify_box.grid(row=5, column=0, columnspan=2, sticky="w")
+        self.detect_corrupted = tk.BooleanVar(value=False)
+        self.corrupted_box = ttk.Checkbutton(frame, text="Stop on corrupted animals (purple header)", variable=self.detect_corrupted)
+        self.corrupted_box.grid(row=10, column=0, columnspan=2, sticky="w", pady=(8, 0))
         ttk.Label(frame, text="Stop for these names — one per line, or comma-separated").grid(row=6, column=0, columnspan=2, sticky="w", pady=(10, 3))
         self.names_box = tk.Text(frame, height=5, width=48, wrap="word")
         self.names_box.grid(row=7, column=0, columnspan=2, sticky="ew")
@@ -93,6 +96,7 @@ class AutomationGUI:
 
     def settings(self):
         return {"position": self.position, "name_region": self.region,
+                "detect_corrupted": self.detect_corrupted.get(),
                 "delay": self.interval.get(), "verify_names": self.verify_names.get(),
                 "stop_names": self.names_box.get("1.0", "end").strip(), "noise_db": self.noise_db.get()}
 
@@ -110,6 +114,7 @@ class AutomationGUI:
             self.interval.set(str(max(4.0, min(20.0, float(data.get("delay", 4.0))))))
             self.noise_db.set(data.get("noise_db", "-38"))
             self.verify_names.set(data.get("verify_names", True))
+            self.detect_corrupted.set(data.get("detect_corrupted", False))
             self.names_box.insert("1.0", data.get("stop_names", ""))
             if self.position:
                 self.location.set(f"X: {self.position[0]}   Y: {self.position[1]}")
@@ -120,7 +125,7 @@ class AutomationGUI:
 
     def set_running(self, running):
         for control in (self.select_button, self.interval_box, self.start_button, self.clear_button,
-                        self.region_button, self.verify_box, self.names_box, self.noise_box):
+                        self.region_button, self.verify_box, self.names_box, self.noise_box, self.corrupted_box):
             control.configure(state="disabled" if running else "normal")
         self.stop_button.configure(state="normal" if running else "disabled")
 
@@ -134,9 +139,9 @@ class AutomationGUI:
             if (ROOT / "runtime/STOP.json").exists():
                 raise ValueError("A saved shimmer stop exists. Review the encounter, then clear it before starting.")
             EncounterOnset(float(self.noise_db.get()))
-            if self.verify_names.get():
+            if self.verify_names.get() or self.detect_corrupted.get():
                 if not self.region:
-                    raise ValueError("Select the name rectangle.")
+                    raise ValueError("Select the name-header rectangle, including its background.")
             parse_names(self.names_box.get("1.0", "end"))
             settings_path = self.save_settings()
             command = [sys.executable, "-u", str(ROOT / "live_detect.py"), "--auto-run",
@@ -211,7 +216,7 @@ class AutomationGUI:
             if kind == "backup_cancelled":
                 self.activity = "New encounter heard — backup click cancelled"
                 self.status.set(self.activity)
-            if kind in ("legendary", "paused"):
+            if kind in ("legendary", "paused", "corrupted"):
                 self.detected = True
                 self.status.set(f"{event.get('name', '')} {event.get('reason', kind)} — stopped")
             if kind == "shimmer":
