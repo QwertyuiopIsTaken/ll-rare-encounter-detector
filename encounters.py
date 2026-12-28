@@ -7,6 +7,15 @@ from difflib import SequenceMatcher
 from run_automation import validate_interval
 
 
+def validate_scan_delay(value, click_delay):
+    value = float(value)
+    if not math.isfinite(value) or not 0.2 <= value <= 4.0:
+        raise ValueError("Wait before scanning must be between 0.2 and 4 seconds")
+    if validate_interval(click_delay) < value + 1.0 - 1e-9:
+        raise ValueError("Click delay must be at least 1 second longer than the wait before scanning (maximum click delay: 5 seconds)")
+    return value
+
+
 def normalize_name(text):
     text = unicodedata.normalize("NFKD", text).casefold()
     return "".join(c for c in text if c.isascii() and c.isalpha())

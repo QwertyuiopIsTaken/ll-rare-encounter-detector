@@ -24,7 +24,7 @@ def read_name(engine, image):
     return result[0][0], float(result[0][1])
 
 
-def vision_loop(region, protected, known, requests, results, stopped, engine):
+def vision_loop(region, protected, known, requests, results, stopped, engine, scan_delay=1.2):
     import mss
     import numpy as np
     with mss.mss() as screen:
@@ -36,12 +36,12 @@ def vision_loop(region, protected, known, requests, results, stopped, engine):
             previous, repeats = None, 0
             final = ("unreadable", "", time.monotonic())
             # Let the encounter UI settle; retries are bounded by its click deadline.
-            if stopped.wait(max(0, onset + 0.6 - time.monotonic())):
+            if stopped.wait(max(0, onset + scan_delay - time.monotonic())):
                 return
             for attempt in range(4):
                 # Spread checks through the delay, including a final read near
                 # the deadline so an early, previous name cannot alone approve.
-                target = onset + 0.6 + attempt * max(0, (due - onset - 1.1) / 3)
+                target = onset + scan_delay + attempt * max(0, (due - onset - scan_delay - 0.5) / 3)
                 if stopped.wait(max(0, target - time.monotonic())):
                     return
                 if stopped.is_set() or time.monotonic() >= due:

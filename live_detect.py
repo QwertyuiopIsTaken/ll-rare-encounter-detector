@@ -16,7 +16,7 @@ from audio_utils import resample_audio, save_audio
 from features import rms
 from inference import ShimmerDetector
 from run_automation import select_click_position, validate_interval
-from encounters import EncounterOnset, EncounterPolicy, parse_names
+from encounters import EncounterOnset, EncounterPolicy, parse_names, validate_scan_delay
 from name_vision import make_engine, vision_worker
 
 
@@ -121,6 +121,10 @@ def main():
     if verify_names:
         if not settings.get("name_region") or not protected:
             parser.error("Name verification requires a selected region and at least one stop name")
+        try:
+            scan_delay = validate_scan_delay(settings.get("scan_delay", 1.2), args.run_delay)
+        except ValueError as exc:
+            parser.error(str(exc))
         engine = make_engine()  # Fail before recording or clicking if OCR is unavailable.
     if args.auto_run:
         import pyautogui as ag
@@ -148,7 +152,7 @@ def main():
     worker.start()
     if args.auto_run and verify_names:
         vision_thread = threading.Thread(target=vision_worker,
-            args=(settings["name_region"], protected, known, requests, vision_results, stopped, engine), daemon=True)
+            args=(settings["name_region"], protected, known, requests, vision_results, stopped, engine, scan_delay), daemon=True)
         vision_thread.start()
 
     def stop_event(kind, reason, name=""):

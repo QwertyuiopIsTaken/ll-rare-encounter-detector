@@ -10,7 +10,7 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 
 from click_position import select_click_position, select_name_region
-from encounters import parse_names, EncounterOnset
+from encounters import parse_names, EncounterOnset, validate_scan_delay
 from run_automation import validate_interval
 
 ROOT = Path(__file__).resolve().parent
@@ -59,14 +59,19 @@ class AutomationGUI:
         self.noise_box = ttk.Spinbox(frame, from_=-80, to=-5, increment=1, textvariable=self.noise_db, width=12)
         self.noise_box.grid(row=8, column=1, sticky="w", pady=(10, 3))
         ttk.Label(frame, text="More negative = more sensitive. Keep game music off.").grid(row=9, column=0, columnspan=2, sticky="w")
+        self.scan_delay = tk.StringVar(value="1.2")
+        ttk.Label(frame, text="Wait before scanning (seconds)").grid(row=10, column=0, sticky="w", pady=(10, 3))
+        self.scan_box = ttk.Spinbox(frame, from_=0.2, to=4, increment=0.1, textvariable=self.scan_delay, width=12)
+        self.scan_box.grid(row=10, column=1, sticky="w", pady=(10, 3))
+        ttk.Label(frame, text="Click delay must leave at least 1 second for name checks.").grid(row=11, column=0, columnspan=2, sticky="w")
         self.start_button = ttk.Button(frame, text="Start", command=self.start)
-        self.start_button.grid(row=10, column=0, sticky="ew", pady=15, padx=(0, 12))
+        self.start_button.grid(row=12, column=0, sticky="ew", pady=15, padx=(0, 12))
         self.stop_button = ttk.Button(frame, text="Stop", command=self.stop, state="disabled")
-        self.stop_button.grid(row=10, column=1, sticky="ew", pady=15)
-        ttk.Label(frame, textvariable=self.status, wraplength=420).grid(row=11, column=0, columnspan=2, sticky="w")
-        ttk.Label(frame, textvariable=self.score).grid(row=12, column=0, columnspan=2, sticky="w", pady=6)
+        self.stop_button.grid(row=12, column=1, sticky="ew", pady=15)
+        ttk.Label(frame, textvariable=self.status, wraplength=420).grid(row=13, column=0, columnspan=2, sticky="w")
+        ttk.Label(frame, textvariable=self.score).grid(row=14, column=0, columnspan=2, sticky="w", pady=6)
         self.clear_button = ttk.Button(frame, text="Clear saved shimmer stop…", command=self.clear_stop)
-        self.clear_button.grid(row=13, column=0, columnspan=2, sticky="ew", pady=(10, 0))
+        self.clear_button.grid(row=15, column=0, columnspan=2, sticky="ew", pady=(10, 0))
         self.load_settings()
         window.protocol("WM_DELETE_WINDOW", self.close)
         window.after(100, self.poll)
@@ -93,6 +98,7 @@ class AutomationGUI:
 
     def settings(self):
         return {"position": self.position, "name_region": self.region,
+                "scan_delay": self.scan_delay.get(),
                 "delay": self.interval.get(), "verify_names": self.verify_names.get(),
                 "stop_names": self.names_box.get("1.0", "end").strip(), "noise_db": self.noise_db.get()}
 
@@ -108,6 +114,7 @@ class AutomationGUI:
             self.position = data.get("position")
             self.region = data.get("name_region")
             self.interval.set(data.get("delay", "2.5"))
+            self.scan_delay.set(data.get("scan_delay", "1.2"))
             self.noise_db.set(data.get("noise_db", "-38"))
             self.verify_names.set(data.get("verify_names", True))
             self.names_box.insert("1.0", data.get("stop_names", ""))
@@ -120,7 +127,7 @@ class AutomationGUI:
 
     def set_running(self, running):
         for control in (self.select_button, self.interval_box, self.start_button, self.clear_button,
-                        self.region_button, self.verify_box, self.names_box, self.noise_box):
+                        self.region_button, self.verify_box, self.names_box, self.noise_box, self.scan_box):
             control.configure(state="disabled" if running else "normal")
         self.stop_button.configure(state="normal" if running else "disabled")
 
@@ -135,6 +142,7 @@ class AutomationGUI:
                 raise ValueError("A saved shimmer stop exists. Review the encounter, then clear it before starting.")
             EncounterOnset(float(self.noise_db.get()))
             if self.verify_names.get():
+                validate_scan_delay(self.scan_delay.get(), interval)
                 if not self.region or not parse_names(self.names_box.get("1.0", "end")):
                     raise ValueError("Select the name rectangle and enter at least one stop name.")
             settings_path = self.save_settings()

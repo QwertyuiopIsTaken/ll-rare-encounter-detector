@@ -102,7 +102,7 @@ python main.py
 1. Select the click location (usually the Run button).
 2. Select the **name rectangle** by dragging around only the animal's name, excluding level numbers and other UI text.
 3. Enter names to stop for in the textbox, one per line or separated by commas. Matching ignores capitalization, spaces and punctuation. These can be any names you want to keep, not only legendaries.
-4. Set **Delay after encounter** (default 2.5 seconds, maximum 5). Keep name checking enabled and press Start.
+4. Set **Wait before scanning** (default 1.2 seconds) to let the encounter transition finish. Set **Delay after encounter** for the click (default 2.5 seconds, maximum 5). Both times are measured from the sound onset; leave at least 1 second between scan start and click. For example, scan at 2 seconds and click at 3.5 seconds. Keep name checking enabled and press Start.
 
 The settings and name list are saved in `runtime/automation.json`. Stop or closing the GUI terminates the automation process. Review a stopped encounter before using **Clear saved stop / rearm...** to restart. Errors are recorded in `runtime/gui.log`.
 
@@ -110,7 +110,7 @@ There is **no periodic clicking**. After at least 0.6 seconds of quiet, a rise a
 
 Shimmer detection runs continuously. Any positive shimmer prediction blocks the pending click; confirmed shimmer stops the program and saves the event. A suspicion that does not confirm still pauses at the pending deadline rather than risking a click. Set X long enough for the actual in-game shimmer and name animation to appear. Very short delays can miss later shimmer, or pause because there is not enough time to read the name; start with 2.5 seconds and test.
 
-Name checks use offline RapidOCR and capture only the selected rectangle through MSS. No screenshots are uploaded. Up to four reads are spread through the delay, starting after 0.6 seconds for the name UI to settle, with a final check near the deadline. The OCR work runs separately from audio processing. Listed names and near matches stop immediately and conservatively. Ordinary approval requires the final two reads to agree at confidence >= 0.85 and match the known-name catalog. Unknown, low-confidence or inconsistent names pause automation. Errors also inhibit clicking.
+Name checks use offline RapidOCR and capture only the selected rectangle through MSS. No screenshots are uploaded. Up to four reads are spread through the delay, starting after the configurable wait (default 1.2 seconds) for the name UI to settle, with a final check near the deadline. The OCR work runs separately from audio processing. Listed names and near matches stop immediately and conservatively. Ordinary approval requires the final two reads to agree at confidence >= 0.85 and match the known-name catalog. Unknown, low-confidence or inconsistent names pause automation. Errors also inhibit clicking.
 
 `assets/known-names.txt` initially contains the names from the 55 supplied call files. Add other ordinary animal names there if they are encountered; otherwise those names will correctly remain unverified and pause the program. The stop list always takes precedence over this catalog. Keep the game window fixed and the name region unobscured; the program cannot establish that a name belongs to a new encounter if the game continues showing its previous name throughout the verification period.
 

@@ -7,11 +7,47 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from encounters import EncounterOnset, EncounterPolicy, classify_name, parse_names
+from encounters import EncounterOnset, EncounterPolicy, classify_name, parse_names, validate_scan_delay
 from name_vision import read_name, vision_loop, vision_worker
 
 
 class EncounterTests(unittest.TestCase):
+    def test_scan_delay_leaves_time_to_verify_before_click(self):
+        self.assertEqual(validate_scan_delay("1.2", 2.5), 1.2)
+        self.assertEqual(validate_scan_delay(4, 5), 4)
+        for value, click in ((2, 2.5), (0, 2.5), (4.1, 5), (float("nan"), 5)):
+            with self.assertRaises(ValueError):
+                validate_scan_delay(value, click)
+
+    def test_scanning_never_starts_before_configured_transition_wait(self):
+        clock, captures = [100.0], []
+        stopped = threading.Event()
+        requests, results = queue.Queue(), queue.Queue()
+        requests.put((1, 100, 104))
+
+        def wait(seconds):
+            clock[0] += max(0, seconds)
+            return stopped.is_set()
+
+        class FakeScreen:
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def grab(self, region):
+                captures.append(clock[0])
+                return np.zeros((20, 100, 4), dtype=np.uint8)
+
+        class Results:
+            def put(self, result):
+                results.put(result)
+                stopped.set()
+
+        with patch.object(stopped, "wait", side_effect=wait), patch("name_vision.time.monotonic", side_effect=lambda: clock[0]), patch.dict("sys.modules", {"mss": SimpleNamespace(mss=FakeScreen)}), patch("name_vision.read_name", return_value=("Geklow", .99)):
+            vision_loop({}, {}, parse_names("Geklow"), requests, Results(), stopped, None, 1.5)
+        self.assertEqual(len(captures), 4)
+        self.assertAlmostEqual(captures[0], 101.5)
+        self.assertTrue(all(101.5 <= t < 104 for t in captures))
+        self.assertEqual(results.get_nowait()[1], "ordinary")
+
     def test_no_click_without_an_encounter_and_exact_delay(self):
         policy = EncounterPolicy(5, False)
         self.assertEqual(policy.decide(100, True), "wait")
