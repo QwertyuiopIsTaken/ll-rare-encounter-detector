@@ -26,7 +26,7 @@ class EncounterIntegrationTests(unittest.TestCase):
             with self.subTest(label=label):
                 stream = np.concatenate([np.zeros(sr * 2, dtype=np.float32), audio,
                                          np.zeros(sr * 6, dtype=np.float32)])
-                gate, policy = EncounterOnset(), EncounterPolicy(2.5, False)
+                gate, policy = EncounterOnset(), EncounterPolicy(3, False)
                 latch, clicks, ended = DetectionLatch(detector.threshold), [], None
                 for end in range(sr // 5, len(stream) + 1, sr // 5):
                     now = end / sr
@@ -48,7 +48,7 @@ class EncounterIntegrationTests(unittest.TestCase):
                         break
                 if label == "normal":
                     self.assertEqual(len(clicks), 1)
-                    self.assertAlmostEqual(clicks[0], 4.6, places=1)
+                    self.assertAlmostEqual(clicks[0], 5.0, places=1)
                 else:
                     self.assertEqual(clicks, [])
                     self.assertEqual(ended, "shimmer")
@@ -67,6 +67,5 @@ class EncounterIntegrationTests(unittest.TestCase):
                 ImageDraw.Draw(image).text((10, 10), name, fill="black",
                                           font=ImageFont.truetype(str(font_path), 44))
                 text, confidence = read_name(engine, np.asarray(image))
-                outcome, _ = classify_name(text, confidence, parse_names("Duskit,Pyramind"),
-                                            parse_names("Geklow,Twilat"))
-                self.assertEqual(outcome, "legendary" if name in ("Duskit", "Pyramind") else "ordinary")
+                outcome, _ = classify_name(text, confidence, parse_names("Duskit,Pyramind"))
+                self.assertEqual(outcome, "legendary" if name in ("Duskit", "Pyramind") else "not_listed")

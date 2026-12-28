@@ -19,7 +19,7 @@ class GUIControlTests(unittest.TestCase):
         gui = AutomationGUI.__new__(AutomationGUI)
         gui.process = None
         gui.interval = Mock()
-        gui.interval.get.return_value = "6"
+        gui.interval.get.return_value = "21"
         gui.window = Mock()
         with patch("gui.messagebox.showerror") as error, patch("gui.subprocess.Popen") as launch:
             gui.start()

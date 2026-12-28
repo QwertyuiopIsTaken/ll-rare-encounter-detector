@@ -16,7 +16,7 @@ from audio_utils import resample_audio, save_audio
 from features import rms
 from inference import ShimmerDetector
 from run_automation import select_click_position, validate_interval
-from encounters import EncounterOnset, EncounterPolicy, parse_names, validate_scan_delay
+from encounters import EncounterOnset, EncounterPolicy, parse_names, EncounterJournal
 from name_vision import make_engine, vision_worker
 
 
@@ -79,7 +79,7 @@ def main():
     parser.add_argument("--event-audio", type=Path, default=Path("runtime/detected.wav"))
     parser.add_argument("--auto-run", action="store_true", help="Click a user-selected position while shimmer is absent")
     parser.add_argument("--click-position", nargs=2, type=int, metavar=("X", "Y"), help="Use coordinates instead of the click-to-select overlay")
-    parser.add_argument("--run-delay", type=float, default=2.5, help="Seconds from encounter sound onset to its single click (0.2 to 5)")
+    parser.add_argument("--run-delay", type=float, default=3.0, help="Seconds from encounter sound onset to its single click (3 to 20)")
     parser.add_argument("--settings", type=Path, help="GUI automation settings JSON")
     args = parser.parse_args()
     try:
@@ -108,23 +108,18 @@ def main():
     if speaker is None:
         parser.error("Output device not found; run --list-devices")
     latch = DetectionLatch(detector.threshold, args.hits, args.min_rms)
+    journal = EncounterJournal(args.stop_file.parent / "encounters.jsonl")
     policy = None
     settings = json.loads(args.settings.read_text(encoding="utf-8")) if args.settings else {}
     verify_names = settings.get("verify_names", False)
     protected = parse_names(settings.get("stop_names", ""))
-    catalog = Path(__file__).resolve().parent / "assets/known-names.txt"
-    known = parse_names(catalog.read_text(encoding="utf-8"))
     requests, vision_results = queue.Queue(maxsize=1), queue.Queue()
     vision_thread = None
     engine = None
     onset_gate = EncounterOnset(float(settings.get("noise_db", -38)))
     if verify_names:
-        if not settings.get("name_region") or not protected:
-            parser.error("Name verification requires a selected region and at least one stop name")
-        try:
-            scan_delay = validate_scan_delay(settings.get("scan_delay", 1.2), args.run_delay)
-        except ValueError as exc:
-            parser.error(str(exc))
+        if not settings.get("name_region"):
+            parser.error("Name reading requires a selected region")
         engine = make_engine()  # Fail before recording or clicking if OCR is unavailable.
     if args.auto_run:
         import pyautogui as ag
@@ -152,12 +147,13 @@ def main():
     worker.start()
     if args.auto_run and verify_names:
         vision_thread = threading.Thread(target=vision_worker,
-            args=(settings["name_region"], protected, known, requests, vision_results, stopped, engine, scan_delay), daemon=True)
+            args=(settings["name_region"], protected, requests, vision_results, stopped, engine), daemon=True)
         vision_thread.start()
 
     def stop_event(kind, reason, name=""):
-        event = {"event": kind, "reason": reason, "name": name,
-                 "time_unix": time.time(), "score": score}
+        if name and journal.current:
+            journal.name_read("legendary", name)
+        event = journal.record(kind, reason=reason, score=score)
         args.stop_file.parent.mkdir(parents=True, exist_ok=True)
         with args.stop_file.open("x", encoding="utf-8") as flag:
             json.dump(event, flag, indent=2)
@@ -195,9 +191,8 @@ def main():
                               "score": score, "rms": level,
                               "noise_db": 20 * math.log10(max(rms(block), 1e-10))}), flush=True)
             if latch.update(score, level):
-                event = {"event": "shimmer", "time_unix": time.time(), "score": score,
-                         "threshold": detector.threshold, "audio_seconds": captured / args.capture_rate,
-                         "speaker": speaker.name}
+                event = journal.record("shimmer", score=score, threshold=detector.threshold,
+                                       audio_seconds=captured / args.capture_rate, speaker=speaker.name)
                 args.stop_file.parent.mkdir(parents=True, exist_ok=True)
                 # Publish the stop flag before saving optional diagnostic audio.
                 with args.stop_file.open("x", encoding="utf-8") as flag:
@@ -215,8 +210,7 @@ def main():
                 if noise and fresh:
                     encounter_id = policy.begin(captured_at - len(block) / args.capture_rate)
                     if encounter_id is not None:
-                        print(json.dumps({"event": "encounter", "id": encounter_id,
-                                          "delay": args.run_delay}), flush=True)
+                        print(json.dumps(journal.begin(encounter_id) | {"delay": args.run_delay, "scan_delay": args.run_delay - 1}), flush=True)
                         if verify_names:
                             requests.put_nowait((encounter_id, policy.pending["onset"], policy.pending["due"]))
                 while not vision_results.empty():
@@ -224,20 +218,20 @@ def main():
                     if outcome == "error":
                         stop_event("paused", "Name verification error: " + name)
                         return
-                    if policy.pending and encounter_id == policy.pending["id"]:
+                    if journal.current and encounter_id == journal.current["id"]:
                         if outcome == "legendary":
                             stop_event("legendary", "Name matched stop list", name)
                             return
                         policy.verify(encounter_id, outcome, observed)
-                        print(json.dumps({"event": "name_checked", "outcome": outcome, "name": name}), flush=True)
+                        print(json.dumps(journal.name_read(outcome, name) | {"outcome": outcome}), flush=True)
                 safe = fresh and score < detector.threshold and latch.consecutive == 0
                 action = policy.decide(time.monotonic(), safe, score >= detector.threshold)
                 if action == "pause":
-                    stop_event("paused", "Encounter could not be cleared before its click deadline")
+                    stop_event("paused", "Click skipped: shimmer suspicion, audio backlog, or overdue deadline")
                     return
                 if action == "click":
                     ag.click(*click_position)
-                    print(json.dumps({"event": "run_clicked", "position": click_position}), flush=True)
+                    print(json.dumps(journal.record("run_clicked", position=click_position)), flush=True)
     except KeyboardInterrupt:
         print("Monitoring stopped by user.", flush=True)
     finally:

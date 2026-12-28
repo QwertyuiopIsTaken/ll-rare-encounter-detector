@@ -2,18 +2,15 @@
 import math
 import re
 import unicodedata
-from difflib import SequenceMatcher
+import json
+from pathlib import Path
+import time
 
 from run_automation import validate_interval
 
 
-def validate_scan_delay(value, click_delay):
-    value = float(value)
-    if not math.isfinite(value) or not 0.2 <= value <= 4.0:
-        raise ValueError("Wait before scanning must be between 0.2 and 4 seconds")
-    if validate_interval(click_delay) < value + 1.0 - 1e-9:
-        raise ValueError("Click delay must be at least 1 second longer than the wait before scanning (maximum click delay: 5 seconds)")
-    return value
+def scan_delay(click_delay):
+    return validate_interval(click_delay) - 1.0
 
 
 def normalize_name(text):
@@ -28,18 +25,13 @@ def parse_names(text):
     return {normalize_name(name): name for name in names}
 
 
-def classify_name(text, confidence, protected, known, minimum=0.85):
+def classify_name(text, confidence, protected):
     name = normalize_name(text)
     if not name:
         return "unreadable", ""
-    # Near matches to a protected name stop conservatively; never fuzzy-approve
-    # an ordinary name, since a typo could otherwise let a rare encounter go.
-    for key, display in protected.items():
-        if name == key or (len(key) >= 5 and SequenceMatcher(None, name, key).ratio() >= 0.8):
-            return "legendary", display
-    if confidence >= minimum and name in known:
-        return "ordinary", known[name]
-    return "unreadable", text
+    if name in protected:
+        return "legendary", protected[name]
+    return "not_listed", text.strip()
 
 
 class EncounterOnset:
@@ -68,7 +60,7 @@ class EncounterOnset:
 
 
 class EncounterPolicy:
-    def __init__(self, delay=2.5, verify_names=True):
+    def __init__(self, delay=3.0, verify_names=True):
         self.delay = validate_interval(delay)
         self.verify_names = verify_names
         self.pending = None
@@ -80,13 +72,13 @@ class EncounterPolicy:
             return None
         self.serial += 1
         self.pending = {"id": self.serial, "onset": onset, "due": onset + self.delay,
-                        "ordinary": not self.verify_names, "suspected": False}
+                        "suspected": False}
         return self.serial
 
     def verify(self, encounter_id, outcome, completed_at=None):
         if self.pending and self.pending["id"] == encounter_id:
-            self.pending["ordinary"] = (outcome == "ordinary" and
-                (completed_at is None or completed_at <= self.pending["due"]))
+            if outcome == "legendary":
+                self.pending["suspected"] = True
 
     def decide(self, now, audio_safe, suspicious=False):
         if not self.pending:
@@ -96,8 +88,33 @@ class EncounterPolicy:
         if now < event["due"]:
             return "wait"
         if (now > event["due"] + 0.35 or not audio_safe
-                or event["suspected"] or not event["ordinary"]):
+                or event["suspected"]):
             return "pause"
         self.pending = None
         self.rearm_after = now + 1.0
         return "click"
+
+
+class EncounterJournal:
+    """Append encounter lifecycle records, retaining the best available OCR name."""
+    def __init__(self, path):
+        self.path = Path(path)
+        self.current = None
+
+    def begin(self, encounter_id):
+        self.current = {"id": encounter_id, "name": "unknown", "name_status": "pending"}
+        return self.record("encounter")
+
+    def name_read(self, outcome, name):
+        if name.strip():
+            self.current["name"] = name.strip()
+        self.current["name_status"] = outcome
+        return self.record("name_checked", ocr_text=name)
+
+    def record(self, event, **fields):
+        row = {"event": event, "time_unix": time.time(),
+               **(self.current or {"id": None, "name": "unknown", "name_status": "not_scanned"}), **fields}
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self.path.open("a", encoding="utf-8") as output:
+            output.write(json.dumps(row, ensure_ascii=False) + "\n")
+        return row

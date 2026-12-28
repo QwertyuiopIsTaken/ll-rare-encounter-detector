@@ -99,32 +99,30 @@ python -m pip install -r requirements-automation.txt
 python main.py
 ```
 
-1. Select the click location (usually the Run button).
-2. Select the **name rectangle** by dragging around only the animal's name, excluding level numbers and other UI text.
-3. Enter names to stop for in the textbox, one per line or separated by commas. Matching ignores capitalization, spaces and punctuation. These can be any names you want to keep, not only legendaries.
-4. Set **Wait before scanning** (default 1.2 seconds) to let the encounter transition finish. Set **Delay after encounter** for the click (default 2.5 seconds, maximum 5). Both times are measured from the sound onset; leave at least 1 second between scan start and click. For example, scan at 2 seconds and click at 3.5 seconds. Keep name checking enabled and press Start.
+1. Select the click location (usually Run).
+2. Select the name rectangle around **only the animal name**.
+3. Enter names to stop for in the textbox, one per line or comma-separated. An empty list is allowed for name logging without name-based stopping.
+4. Set **Delay after encounter**, from **3 to 20 seconds** (default 3). Press Start.
 
-The settings and name list are saved in `runtime/automation.json`. Stop or closing the GUI terminates the automation process. Review a stopped encounter before using **Clear saved stop / rearm...** to restart. Errors are recorded in `runtime/gui.log`.
+Both the GUI and CLI enforce this delay range. Older saved settings below 3 seconds are raised to 3 when the GUI opens. The separate wait-before-scanning control is removed; its old saved value is ignored. Scanning always starts **one second before the scheduled click**: a 5-second click delay scans at 4 seconds; a 20-second delay scans at 19 seconds. Settings are saved in `runtime/automation.json`.
 
-There is **no periodic clicking**. After at least 0.6 seconds of quiet, a rise above the encounter volume threshold creates one pending click, scheduled X seconds from the detected onset. Timing is quantized by the 0.2-second capture hop. Sustained sound does not keep creating clicks. There is a one-second refractory period after a click. The volume detector responds to any sufficiently loud speaker sound, including other apps or menu effects; it is not an animal-call classifier. Keep music off and other output quiet. The GUI shows block volume in dBFS: make the encounter threshold more negative for quieter calls, or less negative to ignore small noises. Calibrate with normal gameplay first.
+After 0.6 seconds of quiet, a volume rise above the encounter threshold schedules one click from the detected sound onset. Sound detection has 0.2-second timing resolution. Sustained sound does not repeatedly click, and there is a one-second refractory period after each click. The volume gate reacts to any sufficiently loud speaker audio, not exclusively animal calls. Keep music off and other apps quiet; use the displayed block volume to adjust the dBFS threshold.
 
-Shimmer detection runs continuously. Any positive shimmer prediction blocks the pending click; confirmed shimmer stops the program and saves the event. A suspicion that does not confirm still pauses at the pending deadline rather than risking a click. Set X long enough for the actual in-game shimmer and name animation to appear. Very short delays can miss later shimmer, or pause because there is not enough time to read the name; start with 2.5 seconds and test.
+The OCR worker captures only the selected rectangle and takes up to four reads in the final second before clicking. Images stay local. A name stops automation **only if it exactly matches a GUI stop-list entry after normalization** (capitalization, spacing and punctuation are ignored). Fuzzy near-matches are no longer used. There is no known-name catalog or ordinary-name approval step. Unknown, low-confidence, inconsistent, unreadable, or missing OCR results do not block the scheduled click. If a protected name is not read correctly, it cannot stop automation. The retired `assets/known-names.txt` file is not used; any existing local copy is preserved and ignored by Git.
 
-Name checks use offline RapidOCR and capture only the selected rectangle through MSS. No screenshots are uploaded. Up to four reads are spread through the delay, starting after the configurable wait (default 1.2 seconds) for the name UI to settle, with a final check near the deadline. The OCR work runs separately from audio processing. Listed names and near matches stop immediately and conservatively. Ordinary approval requires the final two reads to agree at confidence >= 0.85 and match the known-name catalog. Unknown, low-confidence or inconsistent names pause automation. Errors also inhibit clicking.
+Shimmer detection continues independently throughout the delay and still stops automation on confirmation. A shimmer suspicion, audio backlog, capture/OCR error, or a click more than 0.35 seconds overdue can still pause the program for an operational reason. Name-reading failure by itself does not pause it. Late OCR results are still logged; a late protected-name match stops further automation but cannot undo an already completed click. Keep the region unobscured and test with normal gameplay.
 
-`assets/known-names.txt` initially contains the names from the 55 supplied call files. Add other ordinary animal names there if they are encountered; otherwise those names will correctly remain unverified and pause the program. The stop list always takes precedence over this catalog. Keep the game window fixed and the name region unobscured; the program cannot establish that a name belongs to a new encounter if the game continues showing its previous name throughout the verification period.
+Each encounter has an ID. The GUI log `runtime/gui.log` includes encounter, name-read, click and stop events. `runtime/encounters.jsonl` appends these encounter records across runs. Every record carries the encounter ID, best observed name and reading status. Each name-read record also includes raw `ocr_text`; if nothing was read, the name is explicitly `unknown`. A later blank read does not erase a previously observed name. When name checking is disabled, names cannot be read and are logged as unknown. A shimmer stop before the first scan can also have an unknown name. IDs are local to each run; timestamps distinguish sessions.
 
-A recognized ordinary name permits **one** click when X seconds has elapsed. There is no early 4.75-second eligibility at the five-second setting anymore. Verification must finish by the scheduled time. The next audio check can dispatch an approved click up to 0.35 seconds afterward; a longer stall, audio backlog, or missing approval causes a saved pause instead of a late click. Nothing is automatically retried after such a pause. Safety checks take precedence over the delay.
+Stop or closing the GUI terminates its automation process. Review a stopped encounter before clearing its saved stop and restarting. The GUI must not cover the click position or name rectangle.
 
-The checkbox can explicitly disable name checks for audio-only automation, in which case silent legendaries are not protected by vision. The command-line equivalent using saved GUI settings is:
+The CLI equivalent using saved GUI settings is:
 
 ```powershell
-python live_detect.py --auto-run --settings runtime/automation.json --click-position 1000 750 --run-delay 2.5
+python live_detect.py --auto-run --settings runtime/automation.json --click-position 1000 750 --run-delay 5
 ```
 
-The CLI delay and coordinates are supplied by its arguments; the settings file supplies the name region, stop list, name-check toggle and encounter volume threshold. Without `--auto-run`, the CLI remains an audio-only monitor. Without a settings file, `--auto-run` uses sound-triggered clicks with name verification disabled. No screen template matching is used.
-
-Ctrl+C stops the CLI; PyAutoGUI's corner fail-safe aborts the next click when the pointer is in a screen corner. Actual gameplay capture, UI timing, and OCR accuracy require an in-game test. Do not cover the selected click location or name rectangle with the GUI.
+CLI coordinates and click delay come from the arguments. The settings supply the name region, stop-list text, name-check toggle and noise threshold. Without a settings file, automation is audio-only; without `--auto-run`, the CLI only monitors audio. Ctrl+C stops the CLI and PyAutoGUI's corner fail-safe remains enabled. In-game OCR accuracy and transition timing require manual testing.
 
 ## Checks
 

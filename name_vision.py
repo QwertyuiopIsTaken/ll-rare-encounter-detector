@@ -24,7 +24,7 @@ def read_name(engine, image):
     return result[0][0], float(result[0][1])
 
 
-def vision_loop(region, protected, known, requests, results, stopped, engine, scan_delay=1.2):
+def vision_loop(region, protected, requests, results, stopped, engine):
     import mss
     import numpy as np
     with mss.mss() as screen:
@@ -33,47 +33,23 @@ def vision_loop(region, protected, known, requests, results, stopped, engine, sc
                 encounter_id, onset, due = requests.get(timeout=0.1)
             except queue.Empty:
                 continue
-            previous, repeats = None, 0
-            final = ("unreadable", "", time.monotonic())
-            # Let the encounter UI settle; retries are bounded by its click deadline.
-            if stopped.wait(max(0, onset + scan_delay - time.monotonic())):
-                return
+            # The scan wait is always exactly one second less than click delay.
             for attempt in range(4):
-                # Spread checks through the delay, including a final read near
-                # the deadline so an early, previous name cannot alone approve.
-                target = onset + scan_delay + attempt * max(0, (due - onset - scan_delay - 0.5) / 3)
+                target = due - 1.0 + attempt * 0.15
                 if stopped.wait(max(0, target - time.monotonic())):
                     return
                 if stopped.is_set() or time.monotonic() >= due:
                     break
-                started = time.monotonic()
                 image = np.asarray(screen.grab(region))[:, :, :3].copy()
                 text, confidence = read_name(engine, image)
-                outcome, name = classify_name(text, confidence, protected, known)
-                # Results always carry the encounter id; late OCR cannot approve
-                # a different encounter or move the scheduled click.
+                outcome, name = classify_name(text, confidence, protected)
+                results.put((encounter_id, outcome, name, time.monotonic()))
                 if outcome == "legendary":
-                    results.put((encounter_id, outcome, name, time.monotonic()))
                     break
-                if outcome == "ordinary":
-                    repeats = repeats + 1 if name == previous else 1
-                    previous = name
-                    if repeats >= 2:
-                        final = (outcome, name, time.monotonic())
-                    else:
-                        final = ("unreadable", "", started)
-                else:
-                    previous, repeats = None, 0
-                    final = ("unreadable", "", started)
-                if stopped.wait(0.15):
-                    return
-            else:
-                results.put((encounter_id, *final))
 
 
 def vision_worker(*args):
-    # Report capture/OCR exceptions to the main loop, where they inhibit clicks.
-    results = args[4]
+    results = args[3]
     try:
         vision_loop(*args)
     except Exception as exc:

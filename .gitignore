@@ -15,3 +15,6 @@ examples/
 htmlcov/
 .idea/
 .vscode/
+
+# Retired ordinary-name catalog; keep any local copy out of version control.
+/assets/known-names.txt
