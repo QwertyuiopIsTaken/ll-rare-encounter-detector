@@ -1,0 +1,7 @@
+# PyTorch 2.2 Windows wheels require the NumPy 1.x ABI.
+numpy>=1.26,<2
+scipy>=1.11,<2
+soundfile>=0.13.1,<0.14
+torch>=2.2,<3
+torchaudio>=2.2,<3
+SoundCard>=0.4.3,<0.5
