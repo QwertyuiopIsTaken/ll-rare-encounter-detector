@@ -3,6 +3,7 @@ import argparse
 from collections import deque
 import ctypes
 import json
+import math
 import os
 from pathlib import Path
 import queue
@@ -14,7 +15,9 @@ import numpy as np
 from audio_utils import resample_audio, save_audio
 from features import rms
 from inference import ShimmerDetector
-from run_automation import FixedClickPolicy, select_click_position, validate_interval
+from run_automation import select_click_position, validate_interval
+from encounters import EncounterOnset, EncounterPolicy, parse_names
+from name_vision import make_engine, vision_worker
 
 
 class DetectionLatch:
@@ -31,7 +34,7 @@ class DetectionLatch:
         return self.triggered
 
 
-def capture_loop(device_id, sample_rate, frames, output, stopped, errors):
+def capture_loop(device_id, sample_rate, frames, output, stopped, errors, timestamped=False):
     # Construct recorder in its own thread (WASAPI/COM is thread-affine).
     com_library = None
     try:
@@ -52,7 +55,8 @@ def capture_loop(device_id, sample_rate, frames, output, stopped, errors):
                 data = recorder.record(numframes=frames)
                 if not np.isfinite(data).all():
                     raise RuntimeError("Loopback returned non-finite audio")
-                output.put_nowait(data.mean(axis=1).astype(np.float32))
+                block = data.mean(axis=1).astype(np.float32)
+                output.put_nowait((time.monotonic(), block) if timestamped else block)
     except Exception as exc:
         errors.put(exc)
         stopped.set()
@@ -75,7 +79,8 @@ def main():
     parser.add_argument("--event-audio", type=Path, default=Path("runtime/detected.wav"))
     parser.add_argument("--auto-run", action="store_true", help="Click a user-selected position while shimmer is absent")
     parser.add_argument("--click-position", nargs=2, type=int, metavar=("X", "Y"), help="Use coordinates instead of the click-to-select overlay")
-    parser.add_argument("--run-delay", type=float, default=2.5, help="Seconds between clicks, and listening delay after a suspicion")
+    parser.add_argument("--run-delay", type=float, default=2.5, help="Seconds from encounter sound onset to its single click (0.2 to 5)")
+    parser.add_argument("--settings", type=Path, help="GUI automation settings JSON")
     args = parser.parse_args()
     try:
         validate_interval(args.run_delay)
@@ -104,6 +109,19 @@ def main():
         parser.error("Output device not found; run --list-devices")
     latch = DetectionLatch(detector.threshold, args.hits, args.min_rms)
     policy = None
+    settings = json.loads(args.settings.read_text(encoding="utf-8")) if args.settings else {}
+    verify_names = settings.get("verify_names", False)
+    protected = parse_names(settings.get("stop_names", ""))
+    catalog = Path(__file__).resolve().parent / "assets/known-names.txt"
+    known = parse_names(catalog.read_text(encoding="utf-8"))
+    requests, vision_results = queue.Queue(maxsize=1), queue.Queue()
+    vision_thread = None
+    engine = None
+    onset_gate = EncounterOnset(float(settings.get("noise_db", -38)))
+    if verify_names:
+        if not settings.get("name_region") or not protected:
+            parser.error("Name verification requires a selected region and at least one stop name")
+        engine = make_engine()  # Fail before recording or clicking if OCR is unavailable.
     if args.auto_run:
         import pyautogui as ag
         ag.FAILSAFE = True
@@ -113,11 +131,12 @@ def main():
             return
         if not ag.onScreen(*position):
             parser.error("Choose a click position on the primary display")
-        policy = FixedClickPolicy(position, args.run_delay)
-        print(json.dumps({"event": "click_position_selected", "position": policy.position}), flush=True)
+        policy = EncounterPolicy(args.run_delay, verify_names)
+        click_position = tuple(int(x) for x in position)
+        print(json.dumps({"event": "click_position_selected", "position": click_position}), flush=True)
     chunks, errors, stopped = queue.Queue(maxsize=25), queue.Queue(), threading.Event()
     worker = threading.Thread(target=capture_loop,
-                              args=(speaker.id, args.capture_rate, frames, chunks, stopped, errors),
+                              args=(speaker.id, args.capture_rate, frames, chunks, stopped, errors, True),
                               daemon=True)
     # Keep capture samples together before resampling to avoid per-chunk filter edges.
     blocks = deque()
@@ -127,6 +146,19 @@ def main():
     print(f"Monitoring {speaker.name}; window={detector.config.seconds}s, "
           f"hop={args.hop}s, threshold={detector.threshold:.6f}, hits={args.hits}", flush=True)
     worker.start()
+    if args.auto_run and verify_names:
+        vision_thread = threading.Thread(target=vision_worker,
+            args=(settings["name_region"], protected, known, requests, vision_results, stopped, engine), daemon=True)
+        vision_thread.start()
+
+    def stop_event(kind, reason, name=""):
+        event = {"event": kind, "reason": reason, "name": name,
+                 "time_unix": time.time(), "score": score}
+        args.stop_file.parent.mkdir(parents=True, exist_ok=True)
+        with args.stop_file.open("x", encoding="utf-8") as flag:
+            json.dump(event, flag, indent=2)
+        print(json.dumps(event), flush=True)
+        save_audio(args.event_audio, wave, detector.config.sample_rate)
     if args.auto_run:
         print("Auto Run enabled. Ctrl+C or move mouse to a screen corner to stop.", flush=True)
     try:
@@ -134,7 +166,7 @@ def main():
             if not errors.empty():
                 raise RuntimeError("Capture failed; monitoring and automation stopped") from errors.get()
             try:
-                block = chunks.get(timeout=1)
+                captured_at, block = chunks.get(timeout=1)
             except queue.Empty:
                 if stopped.is_set():
                     raise RuntimeError("Capture stopped unexpectedly")
@@ -156,7 +188,8 @@ def main():
             wave = resample_audio(raw, args.capture_rate, detector.config.sample_rate)
             score, level = detector.probability(wave), rms(wave)
             print(json.dumps({"audio_seconds": captured / args.capture_rate,
-                              "score": score, "rms": level}), flush=True)
+                              "score": score, "rms": level,
+                              "noise_db": 20 * math.log10(max(rms(block), 1e-10))}), flush=True)
             if latch.update(score, level):
                 event = {"event": "shimmer", "time_unix": time.time(), "score": score,
                          "threshold": detector.threshold, "audio_seconds": captured / args.capture_rate,
@@ -169,21 +202,45 @@ def main():
                 save_audio(args.event_audio, wave, detector.config.sample_rate)
                 return
             if args.auto_run:
-                safe = (captured >= needed and score < detector.threshold
-                        and latch.consecutive == 0 and chunks.empty()
-                        and errors.empty() and not stopped.is_set()
-                        and not args.stop_file.exists())
-                if policy.ready(time.monotonic(), safe):
-                    # This thread owns both inference and clicking: no click thread
-                    # can race a positive decision or continue after a detection.
-                    ag.click(*policy.position)
-                    policy.mark_clicked(time.monotonic())
-                    print(json.dumps({"event": "run_clicked", "position": policy.position}), flush=True)
+                now = time.monotonic()
+                if args.stop_file.exists():
+                    print(json.dumps({"event": "paused", "reason": "Existing stop flag"}), flush=True)
+                    return
+                fresh = now - captured_at < 0.5 and chunks.empty() and errors.empty() and not stopped.is_set()
+                noise = onset_gate.update(rms(block), captured_at - len(block) / args.capture_rate)
+                if noise and fresh:
+                    encounter_id = policy.begin(captured_at - len(block) / args.capture_rate)
+                    if encounter_id is not None:
+                        print(json.dumps({"event": "encounter", "id": encounter_id,
+                                          "delay": args.run_delay}), flush=True)
+                        if verify_names:
+                            requests.put_nowait((encounter_id, policy.pending["onset"], policy.pending["due"]))
+                while not vision_results.empty():
+                    encounter_id, outcome, name, observed = vision_results.get_nowait()
+                    if outcome == "error":
+                        stop_event("paused", "Name verification error: " + name)
+                        return
+                    if policy.pending and encounter_id == policy.pending["id"]:
+                        if outcome == "legendary":
+                            stop_event("legendary", "Name matched stop list", name)
+                            return
+                        policy.verify(encounter_id, outcome, observed)
+                        print(json.dumps({"event": "name_checked", "outcome": outcome, "name": name}), flush=True)
+                safe = fresh and score < detector.threshold and latch.consecutive == 0
+                action = policy.decide(time.monotonic(), safe, score >= detector.threshold)
+                if action == "pause":
+                    stop_event("paused", "Encounter could not be cleared before its click deadline")
+                    return
+                if action == "click":
+                    ag.click(*click_position)
+                    print(json.dumps({"event": "run_clicked", "position": click_position}), flush=True)
     except KeyboardInterrupt:
         print("Monitoring stopped by user.", flush=True)
     finally:
         stopped.set()
         worker.join(timeout=3)
+        if vision_thread is not None:
+            vision_thread.join(timeout=1)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,6 @@
 """Small desktop control panel; automation runs in a separately stoppable process."""
 import json
+import os
 from pathlib import Path
 import queue
 import subprocess
@@ -8,7 +9,8 @@ import threading
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from click_position import select_click_position
+from click_position import select_click_position, select_name_region
+from encounters import parse_names, EncounterOnset
 from run_automation import validate_interval
 
 ROOT = Path(__file__).resolve().parent
@@ -20,6 +22,8 @@ class AutomationGUI:
         self.process = None
         self.reader = None
         self.position = None
+        self.region = None
+        self.activity = "Listening — waiting for an encounter"
         self.closing = False
         self.stopping = False
         self.detected = False
@@ -36,18 +40,34 @@ class AutomationGUI:
         self.select_button = ttk.Button(frame, text="Select click location", command=self.select)
         self.select_button.grid(row=1, column=0, sticky="ew", padx=(0, 12))
         ttk.Label(frame, textvariable=self.location).grid(row=1, column=1, sticky="w")
-        ttk.Label(frame, text="Click interval (seconds)").grid(row=2, column=0, sticky="w", pady=(15, 4))
+        ttk.Label(frame, text="Delay after encounter (seconds)").grid(row=2, column=0, sticky="w", pady=(15, 4))
         self.interval_box = ttk.Spinbox(frame, from_=0.2, to=5, increment=0.1, textvariable=self.interval, width=12)
         self.interval_box.grid(row=2, column=1, sticky="w", pady=(15, 4))
-        ttk.Label(frame, text="Maximum: 5 seconds. Overdue clicks are skipped.").grid(row=3, column=0, columnspan=2, sticky="w")
+        ttk.Label(frame, text="One click per sound onset. Maximum delay: 5 seconds.").grid(row=3, column=0, columnspan=2, sticky="w")
+        self.region_label = tk.StringVar(value="No name region selected")
+        self.region_button = ttk.Button(frame, text="Select name rectangle", command=self.select_region)
+        self.region_button.grid(row=4, column=0, sticky="ew", pady=10, padx=(0, 12))
+        ttk.Label(frame, textvariable=self.region_label).grid(row=4, column=1, sticky="w")
+        self.verify_names = tk.BooleanVar(value=True)
+        self.verify_box = ttk.Checkbutton(frame, text="Check animal names (unreadable names pause)", variable=self.verify_names)
+        self.verify_box.grid(row=5, column=0, columnspan=2, sticky="w")
+        ttk.Label(frame, text="Stop for these names — one per line, or comma-separated").grid(row=6, column=0, columnspan=2, sticky="w", pady=(10, 3))
+        self.names_box = tk.Text(frame, height=5, width=48, wrap="word")
+        self.names_box.grid(row=7, column=0, columnspan=2, sticky="ew")
+        self.noise_db = tk.StringVar(value="-38")
+        ttk.Label(frame, text="Encounter volume threshold (dBFS)").grid(row=8, column=0, sticky="w", pady=(10, 3))
+        self.noise_box = ttk.Spinbox(frame, from_=-80, to=-5, increment=1, textvariable=self.noise_db, width=12)
+        self.noise_box.grid(row=8, column=1, sticky="w", pady=(10, 3))
+        ttk.Label(frame, text="More negative = more sensitive. Keep game music off.").grid(row=9, column=0, columnspan=2, sticky="w")
         self.start_button = ttk.Button(frame, text="Start", command=self.start)
-        self.start_button.grid(row=4, column=0, sticky="ew", pady=15, padx=(0, 12))
+        self.start_button.grid(row=10, column=0, sticky="ew", pady=15, padx=(0, 12))
         self.stop_button = ttk.Button(frame, text="Stop", command=self.stop, state="disabled")
-        self.stop_button.grid(row=4, column=1, sticky="ew", pady=15)
-        ttk.Label(frame, textvariable=self.status, wraplength=420).grid(row=5, column=0, columnspan=2, sticky="w")
-        ttk.Label(frame, textvariable=self.score).grid(row=6, column=0, columnspan=2, sticky="w", pady=6)
+        self.stop_button.grid(row=10, column=1, sticky="ew", pady=15)
+        ttk.Label(frame, textvariable=self.status, wraplength=420).grid(row=11, column=0, columnspan=2, sticky="w")
+        ttk.Label(frame, textvariable=self.score).grid(row=12, column=0, columnspan=2, sticky="w", pady=6)
         self.clear_button = ttk.Button(frame, text="Clear saved shimmer stop…", command=self.clear_stop)
-        self.clear_button.grid(row=7, column=0, columnspan=2, sticky="ew", pady=(10, 0))
+        self.clear_button.grid(row=13, column=0, columnspan=2, sticky="ew", pady=(10, 0))
+        self.load_settings()
         window.protocol("WM_DELETE_WINDOW", self.close)
         window.after(100, self.poll)
 
@@ -61,8 +81,46 @@ class AutomationGUI:
         finally:
             self.window.deiconify()
 
+    def select_region(self):
+        self.window.withdraw()
+        try:
+            region = select_name_region(self.window)
+            if region is not None:
+                self.region = region
+                self.region_label.set(f"{region['width']} × {region['height']} at {region['left']}, {region['top']}")
+        finally:
+            self.window.deiconify()
+
+    def settings(self):
+        return {"position": self.position, "name_region": self.region,
+                "delay": self.interval.get(), "verify_names": self.verify_names.get(),
+                "stop_names": self.names_box.get("1.0", "end").strip(), "noise_db": self.noise_db.get()}
+
+    def save_settings(self):
+        path = ROOT / "runtime/automation.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(self.settings(), indent=2), encoding="utf-8")
+        return path
+
+    def load_settings(self):
+        try:
+            data = json.loads((ROOT / "runtime/automation.json").read_text(encoding="utf-8"))
+            self.position = data.get("position")
+            self.region = data.get("name_region")
+            self.interval.set(data.get("delay", "2.5"))
+            self.noise_db.set(data.get("noise_db", "-38"))
+            self.verify_names.set(data.get("verify_names", True))
+            self.names_box.insert("1.0", data.get("stop_names", ""))
+            if self.position:
+                self.location.set(f"X: {self.position[0]}   Y: {self.position[1]}")
+            if self.region:
+                self.region_label.set(f"{self.region['width']} × {self.region['height']} selected")
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+
     def set_running(self, running):
-        for control in (self.select_button, self.interval_box, self.start_button, self.clear_button):
+        for control in (self.select_button, self.interval_box, self.start_button, self.clear_button,
+                        self.region_button, self.verify_box, self.names_box, self.noise_box):
             control.configure(state="disabled" if running else "normal")
         self.stop_button.configure(state="normal" if running else "disabled")
 
@@ -75,15 +133,22 @@ class AutomationGUI:
                 raise ValueError("Select a click location first.")
             if (ROOT / "runtime/STOP.json").exists():
                 raise ValueError("A saved shimmer stop exists. Review the encounter, then clear it before starting.")
+            EncounterOnset(float(self.noise_db.get()))
+            if self.verify_names.get():
+                if not self.region or not parse_names(self.names_box.get("1.0", "end")):
+                    raise ValueError("Select the name rectangle and enter at least one stop name.")
+            settings_path = self.save_settings()
             command = [sys.executable, "-u", str(ROOT / "live_detect.py"), "--auto-run",
-                       "--click-position", *(str(x) for x in self.position), "--run-delay", str(interval)]
+                       "--click-position", *(str(x) for x in self.position), "--run-delay", str(interval), "--settings", str(settings_path)]
             self.process = subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE,
-                                            stderr=subprocess.STDOUT, text=True,
+                                            stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+                                            env=os.environ | {"PYTHONIOENCODING": "utf-8"},
                                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except (ValueError, OSError) as exc:
             messagebox.showerror("Cannot start", str(exc), parent=self.window)
             return
         self.detected = self.stopping = False
+        self.activity = "Listening — waiting for an encounter"
         self.status.set("Starting model and collecting audio…")
         self.score.set("Shimmer score: —")
         self.set_running(True)
@@ -125,10 +190,24 @@ class AutomationGUI:
             except (ValueError, TypeError):
                 continue
             if "score" in event:
-                self.score.set(f"Shimmer score: {event['score']:.4f}")
+                volume = f" | Volume: {event['noise_db']:.1f} dBFS" if "noise_db" in event else ""
+                self.score.set(f"Shimmer score: {event['score']:.4f}" + volume)
                 if not self.stopping and not self.detected:
-                    self.status.set("Listening and automating")
-            if event.get("event") == "shimmer":
+                    self.status.set(self.activity)
+            kind = event.get("event")
+            if kind == "encounter":
+                self.activity = "Encounter heard — checking name and listening for shimmer"
+                self.status.set(self.activity)
+            if kind == "name_checked":
+                self.activity = f"Name: {event.get('name') or 'unreadable'} ({event['outcome']})"
+                self.status.set(self.activity)
+            if kind == "run_clicked":
+                self.activity = "Clicked once — waiting for the next encounter"
+                self.status.set(self.activity)
+            if kind in ("legendary", "paused"):
+                self.detected = True
+                self.status.set(f"{event.get('name', '')} {event.get('reason', kind)} — stopped")
+            if kind == "shimmer":
                 self.detected = True
                 self.status.set("Shimmer detected — automation stopped.")
         if (self.process is not None and self.process.poll() is not None
@@ -144,6 +223,10 @@ class AutomationGUI:
         self.window.after(100, self.poll)
 
     def close(self):
+        try:
+            self.save_settings()
+        except OSError:
+            pass
         self.closing = True
         self.stop()
 

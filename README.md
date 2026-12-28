@@ -92,34 +92,39 @@ Also stop automation if the detector process exits unexpectedly or stops produci
 
 Loopback records all output channels before downmixing, following [SoundCard's Windows/WASAPI guidance](https://soundcard.readthedocs.io/en/stable/). Model training follows PyTorch's [BCEWithLogitsLoss](https://docs.pytorch.org/docs/stable/generated/torch.nn.modules.loss.BCEWithLogitsLoss.html) guidance.
 
-## Automatically click Run
-
-For the desktop control panel, run:
-
-```powershell
-python main.py
-```
-
-Choose **Select click location**, click the desired spot in the overlay, set the interval, then press **Start**. **Stop** or closing the GUI terminates its automation process. Controls remain locked until the process has exited. The panel displays current status and shimmer score; errors are logged in `runtime/gui.log`. Settings can be changed while stopped. After a detection, review the encounter and use **Clear saved shimmer stop…** before restarting.
-
-Intervals are limited to **0.2–5 seconds** in both the GUI and command line. Typed values outside that range are rejected. A click more than 0.5 seconds overdue, or more than 5 seconds after its scheduling reference, is discarded and its listening timer restarts. At the five-second setting, scheduling begins at 4.75 seconds to leave a polling margin. Audio safety checks always take priority: the program can postpone or skip clicks while shimmer is suspected or audio is behind. This is not a guarantee that a click occurs every five seconds.
-
-The GUI uses Tkinter included with the tested Windows Python installation. No new packages are needed. The command-line interface remains available:
+## Encounter-triggered automation and name checks
 
 ```powershell
 python -m pip install -r requirements-automation.txt
-python live_detect.py --auto-run
+python main.py
 ```
 
-A translucent overlay appears over the primary display. Click once at the location you want the program to click (usually the Run button). That selection click is intercepted by the overlay and is not sent to the game. Press Escape to cancel. Keep the game in the same position afterward; this mode does not inspect the screen or verify that Run is visible.
+1. Select the click location (usually the Run button).
+2. Select the **name rectangle** by dragging around only the animal's name, excluding level numbers and other UI text.
+3. Enter names to stop for in the textbox, one per line or separated by commas. Matching ignores capitalization, spaces and punctuation. These can be any names you want to keep, not only legendaries.
+4. Set **Delay after encounter** (default 2.5 seconds, maximum 5). Keep name checking enabled and press Start.
 
-The program collects a full audio window, then requires 2.5 seconds of uninterrupted negative predictions before clicking. It repeats at that position at most once every 2.5 seconds while no shimmer is detected. `--run-delay 3.5` changes the interval. Audio monitoring continues during the interval. A pending positive prediction, stop flag, capture problem, or audio backlog blocks clicking and restarts the listening delay. Confirmed shimmer saves the event and stops the program.
+The settings and name list are saved in `runtime/automation.json`. Stop or closing the GUI terminates the automation process. Review a stopped encounter before using **Clear saved stop / rearm...** to restart. Errors are recorded in `runtime/gui.log`.
 
-You can skip the overlay with `python live_detect.py --auto-run --click-position 1000 750`. Coordinates are converted to built-in Python integers before clicking or logging. The trained model is unchanged. OpenCV and the old button image are no longer needed for automation.
+There is **no periodic clicking**. After at least 0.6 seconds of quiet, a rise above the encounter volume threshold creates one pending click, scheduled X seconds from the detected onset. Timing is quantized by the 0.2-second capture hop. Sustained sound does not keep creating clicks. There is a one-second refractory period after a click. The volume detector responds to any sufficiently loud speaker sound, including other apps or menu effects; it is not an animal-call classifier. Keep music off and other output quiet. The GUI shows block volume in dBFS: make the encounter threshold more negative for quieter calls, or less negative to ignore small noises. Calibrate with normal gameplay first.
 
-Ctrl+C stops the program. PyAutoGUI's corner fail-safe remains enabled and aborts the next click when the mouse is in a screen corner. Review and remove any existing `runtime/STOP.json` only when you intend to rearm. Without `--auto-run`, the program only monitors audio. This mode only clicks the selected location; it does not move the character to start encounters.
+Shimmer detection runs continuously. Any positive shimmer prediction blocks the pending click; confirmed shimmer stops the program and saves the event. A suspicion that does not confirm still pauses at the pending deadline rather than risking a click. Set X long enough for the actual in-game shimmer and name animation to appear. Very short delays can miss later shimmer, or pause because there is not enough time to read the name; start with 2.5 seconds and test.
 
-Automated tests cover interval timing, interruption by positive predictions, and NumPy coordinate serialization. The selection overlay and actual game clicking require a manual test; no real clicks were issued during implementation.
+Name checks use offline RapidOCR and capture only the selected rectangle through MSS. No screenshots are uploaded. Up to four reads are spread through the delay, starting after 0.6 seconds for the name UI to settle, with a final check near the deadline. The OCR work runs separately from audio processing. Listed names and near matches stop immediately and conservatively. Ordinary approval requires the final two reads to agree at confidence >= 0.85 and match the known-name catalog. Unknown, low-confidence or inconsistent names pause automation. Errors also inhibit clicking.
+
+`assets/known-names.txt` initially contains the names from the 55 supplied call files. Add other ordinary animal names there if they are encountered; otherwise those names will correctly remain unverified and pause the program. The stop list always takes precedence over this catalog. Keep the game window fixed and the name region unobscured; the program cannot establish that a name belongs to a new encounter if the game continues showing its previous name throughout the verification period.
+
+A recognized ordinary name permits **one** click when X seconds has elapsed. There is no early 4.75-second eligibility at the five-second setting anymore. Verification must finish by the scheduled time. The next audio check can dispatch an approved click up to 0.35 seconds afterward; a longer stall, audio backlog, or missing approval causes a saved pause instead of a late click. Nothing is automatically retried after such a pause. Safety checks take precedence over the delay.
+
+The checkbox can explicitly disable name checks for audio-only automation, in which case silent legendaries are not protected by vision. The command-line equivalent using saved GUI settings is:
+
+```powershell
+python live_detect.py --auto-run --settings runtime/automation.json --click-position 1000 750 --run-delay 2.5
+```
+
+The CLI delay and coordinates are supplied by its arguments; the settings file supplies the name region, stop list, name-check toggle and encounter volume threshold. Without `--auto-run`, the CLI remains an audio-only monitor. Without a settings file, `--auto-run` uses sound-triggered clicks with name verification disabled. No screen template matching is used.
+
+Ctrl+C stops the CLI; PyAutoGUI's corner fail-safe aborts the next click when the pointer is in a screen corner. Actual gameplay capture, UI timing, and OCR accuracy require an in-game test. Do not cover the selected click location or name rectangle with the GUI.
 
 ## Checks
 
