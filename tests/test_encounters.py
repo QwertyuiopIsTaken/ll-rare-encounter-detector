@@ -8,8 +8,8 @@ from unittest.mock import patch
 from types import SimpleNamespace
 
 import numpy as np
-from encounters import EncounterOnset, EncounterPolicy, EncounterJournal, classify_name, parse_names, scan_delay
-from name_vision import read_name, vision_loop, vision_worker
+from encounter_detector.encounters import EncounterOnset, EncounterPolicy, EncounterJournal, classify_name, parse_names, scan_delay
+from encounter_detector.name_vision import read_name, vision_loop, vision_worker
 
 
 class EncounterTests(unittest.TestCase):
@@ -163,7 +163,7 @@ class EncounterTests(unittest.TestCase):
             def put(self, row):
                 results.put(row)
                 if row[1] == "legendary": stopped.set()
-        with patch.object(stopped, "wait", side_effect=wait), patch("name_vision.time.monotonic", side_effect=lambda: clock[0]), patch.dict("sys.modules", {"mss": SimpleNamespace(mss=Screen)}), patch("name_vision.read_name", side_effect=lambda *a: next(reads)):
+        with patch.object(stopped, "wait", side_effect=wait), patch("encounter_detector.name_vision.time.monotonic", side_effect=lambda: clock[0]), patch.dict("sys.modules", {"mss": SimpleNamespace(mss=Screen)}), patch("encounter_detector.name_vision.read_name", side_effect=lambda *a: next(reads)):
             vision_loop({}, parse_names("Duskit"), requests, Results(), stopped, None)
         self.assertAlmostEqual(captures[0], 119.5)
         self.assertTrue(all(119.5 <= value < 120 for value in captures))
@@ -171,7 +171,7 @@ class EncounterTests(unittest.TestCase):
 
     def test_journal_links_name_and_click_to_encounter_and_preserves_unknown(self):
         with tempfile.TemporaryDirectory(dir=Path.cwd()) as folder:
-            journal = EncounterJournal(Path(folder) / "encounters.jsonl")
+            journal = EncounterJournal(Path(folder) / "encounter_detector.encounters.jsonl")
             journal.begin(1)
             journal.name_read("not_listed", "NewAnimal")
             journal.name_read("unreadable", "")
@@ -185,6 +185,6 @@ class EncounterTests(unittest.TestCase):
 
     def test_ocr_error_is_reported(self):
         results = queue.Queue()
-        with patch("name_vision.vision_loop", side_effect=RuntimeError("capture failure")):
+        with patch("encounter_detector.name_vision.vision_loop", side_effect=RuntimeError("capture failure")):
             vision_worker({}, {}, queue.Queue(), results, threading.Event(), None)
         self.assertEqual(results.get_nowait()[1], "error")

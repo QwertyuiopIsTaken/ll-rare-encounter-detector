@@ -1,5 +1,5 @@
 import unittest
-from run_automation import validate_interval, validate_backup_delay
+from encounter_detector.run_automation import validate_interval, validate_backup_delay
 
 
 class IntervalTests(unittest.TestCase):

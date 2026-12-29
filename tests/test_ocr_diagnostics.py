@@ -10,7 +10,7 @@ from unittest.mock import patch
 import numpy as np
 from PIL import Image
 
-from name_vision import save_unknown_crop, vision_loop
+from encounter_detector.name_vision import save_unknown_crop, vision_loop
 
 
 class OCRDiagnosticTests(unittest.TestCase):
@@ -40,7 +40,7 @@ class OCRDiagnosticTests(unittest.TestCase):
                 def put(self, row):
                     results.put(row)
                     stopped.set()
-            with patch.object(stopped, "wait", return_value=False), patch("name_vision.time.monotonic", return_value=103), patch.dict("sys.modules", {"mss": SimpleNamespace(mss=Screen)}), patch("name_vision.read_name", return_value=("", 0)):
+            with patch.object(stopped, "wait", return_value=False), patch("encounter_detector.name_vision.time.monotonic", return_value=103), patch.dict("sys.modules", {"mss": SimpleNamespace(mss=Screen)}), patch("encounter_detector.name_vision.read_name", return_value=("", 0)):
                 vision_loop({}, {}, requests, Results(), stopped, None, False, True, directory)
             row = results.get_nowait()
             self.assertEqual(row[1], "unreadable")

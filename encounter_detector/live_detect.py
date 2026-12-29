@@ -12,14 +12,14 @@ import time
 
 import numpy as np
 
-from audio_utils import resample_audio, save_audio
-from features import rms, AudioConfig
-from detection_options import DetectionOptions
-from run_automation import select_click_position, validate_interval, validate_backup_delay
-from encounters import EncounterOnset, EncounterPolicy, parse_names, EncounterJournal, ClickScanGate
-from name_vision import make_engine, vision_worker
-from rare_alert import notify_rare
-from alarm_audio import AlarmSettings
+from .audio_utils import resample_audio, save_audio
+from .features import rms, AudioConfig
+from .detection_options import DetectionOptions
+from .run_automation import select_click_position, validate_interval, validate_backup_delay
+from .encounters import EncounterOnset, EncounterPolicy, parse_names, EncounterJournal, ClickScanGate
+from .name_vision import make_engine, vision_worker
+from .rare_alert import notify_rare
+from .alarm_audio import AlarmSettings
 
 
 class DetectionLatch:

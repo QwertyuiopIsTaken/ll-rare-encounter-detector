@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import Mock
 
-from test_roblox_click_exit import send_click_exit
+from tools.test_roblox_click_exit import send_click_exit
 
 POINTS = {"menu": (10, 20), "leave": (30, 40), "confirm": (50, 60)}
 

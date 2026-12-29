@@ -13,15 +13,15 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 from tkinter.scrolledtext import ScrolledText
 
-from click_position import select_click_position, select_name_region
-from alarm_audio import AlarmSettings, start_alarm
-from detection_options import DetectionOptions
-from encounter_history import EncounterHistory
-from encounters import parse_names, EncounterOnset
-from global_hotkeys import GlobalHotkeys
-from run_automation import validate_interval, validate_backup_delay
+from .click_position import select_click_position, select_name_region
+from .alarm_audio import AlarmSettings, start_alarm
+from .detection_options import DetectionOptions
+from .encounter_history import EncounterHistory
+from .encounters import parse_names, EncounterOnset
+from .global_hotkeys import GlobalHotkeys
+from .run_automation import validate_interval, validate_backup_delay
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parent.parent
 
 
 class AutomationGUI:
@@ -412,7 +412,7 @@ The first successful flee cannot be undone by a later backup scan. Verify crop s
             if self.position is None or self.region is None:
                 raise ValueError("Select the Run location and name-header rectangle in Locations. OCR is required for history.")
             path = self.save_settings()
-            command = [sys.executable, "-u", str(ROOT / "live_detect.py"), "--auto-run", "--click-position",
+            command = [sys.executable, "-u", "-m", "encounter_detector.live_detect", "--auto-run", "--click-position",
                        *(str(value) for value in self.position), "--run-delay", str(interval), "--backup-delay", str(backup), "--settings", str(path)]
             self.process = subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                 text=True, encoding="utf-8", env=os.environ | {"PYTHONIOENCODING": "utf-8"},

@@ -8,8 +8,8 @@ from unittest.mock import Mock
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from name_vision import read_name, save_unknown_crop
-from ocr_preprocess import crop_diagnosis
+from encounter_detector.name_vision import read_name, save_unknown_crop
+from encounter_detector.ocr_preprocess import crop_diagnosis
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
@@ -49,7 +49,7 @@ class OCRPreprocessTests(unittest.TestCase):
 
     @unittest.skipUnless(importlib.util.find_spec("rapidocr_onnxruntime"), "Optional OCR dependencies")
     def test_real_header_examples_and_empty_scenery_stay_correct(self):
-        from name_vision import make_engine
+        from encounter_detector.name_vision import make_engine
         engine = make_engine()
         for filename, expected in (("corrupted-header.png", "Kabunga"),
                                    ("ordinary-header.png", "Mochibi"),

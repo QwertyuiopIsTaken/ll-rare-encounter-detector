@@ -5,12 +5,12 @@ import unittest
 
 import numpy as np
 
-from audio_utils import load_audio
-from encounters import EncounterOnset, EncounterPolicy, classify_name, parse_names
-from features import rms
-from inference import ShimmerDetector
-from live_detect import DetectionLatch
-from mix_audio import overlay
+from encounter_detector.audio_utils import load_audio
+from encounter_detector.encounters import EncounterOnset, EncounterPolicy, classify_name, parse_names
+from encounter_detector.features import rms
+from encounter_detector.inference import ShimmerDetector
+from encounter_detector.live_detect import DetectionLatch
+from encounter_detector.mix_audio import overlay
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -56,7 +56,7 @@ class EncounterIntegrationTests(unittest.TestCase):
     @unittest.skipUnless(importlib.util.find_spec("rapidocr_onnxruntime"), "OCR dependencies are not installed")
     def test_actual_ocr_reads_generated_names(self):
         from PIL import Image, ImageDraw, ImageFont
-        from name_vision import make_engine, read_name
+        from encounter_detector.name_vision import make_engine, read_name
         font_path = Path("C:/Windows/Fonts/arial.ttf")
         if not font_path.exists():
             self.skipTest("Synthetic OCR fixture uses a Windows font")

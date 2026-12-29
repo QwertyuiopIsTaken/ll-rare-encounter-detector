@@ -1,7 +1,7 @@
 import threading
 import unittest
-from rare_alert import run_alert
-from alarm_audio import AlarmSettings
+from encounter_detector.rare_alert import run_alert
+from encounter_detector.alarm_audio import AlarmSettings
 
 
 class RareAlertTests(unittest.TestCase):

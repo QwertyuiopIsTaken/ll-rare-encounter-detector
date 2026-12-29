@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 import numpy as np
 import soundfile as sf
 
-from alarm_audio import AlarmSettings, apply_volume, audio_chunks, start_alarm
+from encounter_detector.alarm_audio import AlarmSettings, apply_volume, audio_chunks, start_alarm
 
 
 class AlarmAudioTests(unittest.TestCase):
@@ -29,7 +29,7 @@ class AlarmAudioTests(unittest.TestCase):
             return original_import(name, *args, **kwargs)
         done = threading.Event()
         with patch('builtins.__import__', side_effect=importing), \
-                patch('ctypes.WinDLL', return_value=com), patch('alarm_audio.threading.Thread') as thread:
+                patch('ctypes.WinDLL', return_value=com), patch('encounter_detector.alarm_audio.threading.Thread') as thread:
             failed = start_alarm(AlarmSettings(), done=done)
             self.assertEqual(order, ['SoundCard import'])
             thread.call_args.kwargs['target']()
@@ -45,7 +45,7 @@ class AlarmAudioTests(unittest.TestCase):
                 raise RuntimeError('audio initialization failed')
             return original_import(name, *args, **kwargs)
         done = threading.Event()
-        with patch('builtins.__import__', side_effect=importing), patch('alarm_audio.threading.Thread') as thread:
+        with patch('builtins.__import__', side_effect=importing), patch('encounter_detector.alarm_audio.threading.Thread') as thread:
             failed = start_alarm(AlarmSettings(), done=done)
         thread.assert_not_called()
         self.assertTrue(failed.is_set())
@@ -102,7 +102,7 @@ class AlarmAudioTests(unittest.TestCase):
         com.CoInitializeEx.return_value = 0
         device = SimpleNamespace(default_speaker=lambda: speaker)
         with patch.dict('sys.modules', {'soundcard': device}), patch('ctypes.WinDLL', return_value=com), \
-                patch('alarm_audio.threading.Thread') as thread, patch('alarm_audio.time.sleep'):
+                patch('encounter_detector.alarm_audio.threading.Thread') as thread, patch('encounter_detector.alarm_audio.time.sleep'):
             failed = start_alarm(AlarmSettings(5, 5, 0))
             thread.call_args.kwargs['target']()
         self.assertFalse(failed.is_set())
@@ -115,7 +115,7 @@ class AlarmAudioTests(unittest.TestCase):
         com = Mock()
         com.CoInitializeEx.return_value = 0
         with tempfile.TemporaryDirectory() as directory, \
-                patch('ctypes.WinDLL', return_value=com), patch('alarm_audio.threading.Thread') as thread, \
+                patch('ctypes.WinDLL', return_value=com), patch('encounter_detector.alarm_audio.threading.Thread') as thread, \
                 patch.dict('sys.modules', {'soundcard': SimpleNamespace()}):
             done = threading.Event()
             failed = start_alarm(AlarmSettings(audio_path=str(Path(directory) / 'deleted.wav')), done=done)
@@ -132,7 +132,7 @@ class AlarmAudioTests(unittest.TestCase):
         stop, done = threading.Event(), threading.Event()
         stop.set()
         with patch.dict('sys.modules', {'soundcard': SimpleNamespace(default_speaker=lambda: speaker)}), \
-                patch('ctypes.WinDLL', return_value=com), patch('alarm_audio.threading.Thread') as thread:
+                patch('ctypes.WinDLL', return_value=com), patch('encounter_detector.alarm_audio.threading.Thread') as thread:
             failed = start_alarm(AlarmSettings(), stop=stop, done=done)
             thread.call_args.kwargs['target']()
         player.play.assert_not_called()

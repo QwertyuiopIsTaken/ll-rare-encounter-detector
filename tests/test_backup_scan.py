@@ -8,8 +8,8 @@ from unittest.mock import patch
 import numpy as np
 from PIL import Image
 
-from encounters import ClickScanGate, EncounterPolicy, parse_names
-from name_vision import vision_loop
+from encounter_detector.encounters import ClickScanGate, EncounterPolicy, parse_names
+from encounter_detector.name_vision import vision_loop
 
 
 class BackupScanTests(unittest.TestCase):
@@ -72,7 +72,7 @@ class BackupScanTests(unittest.TestCase):
         def wait(seconds):
             clock[0] += max(0, seconds)
             return stopped.is_set()
-        with patch.object(stopped, "wait", side_effect=wait), patch("name_vision.time.monotonic", side_effect=lambda: clock[0]), patch.dict("sys.modules", {"mss": SimpleNamespace(mss=Screen)}), patch("name_vision.read_name", return_value=(text, .99)):
+        with patch.object(stopped, "wait", side_effect=wait), patch("encounter_detector.name_vision.time.monotonic", side_effect=lambda: clock[0]), patch.dict("sys.modules", {"mss": SimpleNamespace(mss=Screen)}), patch("encounter_detector.name_vision.read_name", return_value=(text, .99)):
             vision_loop({}, parse_names("Duskit"), requests, Results(), stopped, None, corrupted)
         self.assertEqual(captures[0], 111.5)
         rows = []

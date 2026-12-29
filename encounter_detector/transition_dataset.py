@@ -5,8 +5,8 @@ from pathlib import Path
 import torch
 from torch.utils.data import Dataset
 
-from audio_utils import fixed_window, load_audio
-from features import LogMel
+from .audio_utils import fixed_window, load_audio
+from .features import LogMel
 
 
 def read_manifest(path):

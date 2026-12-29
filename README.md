@@ -1,8 +1,31 @@
-# Loomian shimmer detector
+# Loomian Encounter Detector
+
+Launch the desktop application with `python main.py` from the repository root. You can also use `python -m encounter_detector`.
+
+## Project layout
+
+```text
+main.py                 Desktop launcher
+encounter_detector/     GUI, live detection, OCR, automation, alarm, and training code
+tools/                  Manual Roblox exit diagnostics
+tests/                  Automated tests and image fixtures
+docs/                   Model results and OCR investigation notes
+assets/                 Reference images
+encounter-sounds/        Animal-call audio inputs
+shimmer.mp3             Shimmer audio input
+runtime/                Local settings, history, logs, and captured crops (Git-ignored)
+saved_models/           Local trained checkpoints (Git-ignored)
+dataset/                Generated training data (Git-ignored)
+combined-sounds/         Generated sound overlays (Git-ignored)
+```
+
+The CLI commands below use `python -m encounter_detector.<command>`. Run tests with `python -m unittest discover -s tests`. Manual exit tools are available as `python -m tools.test_roblox_exit` and `python -m tools.test_roblox_click_exit`; they send real input when run, so use `--help` to review their options first. See [model results](docs/RESULTS.md) and [OCR diagnostics](docs/OCR_DIAGNOSTICS.md) for investigation notes.
+
+## Audio pipeline
 
 Mixes the supplied animal calls with `shimmer.mp3`, trains a binary CNN, and detects shimmer in audio files or Windows speaker loopback. The CNN and training pipeline are adapted from `C:/Users/ricky/ml-audio-processing`. This project uses overlapping sounds instead of the old music-transition task. Original source projects and input audio are preserved. The old drum checkpoints are incompatible; train a new model.
 
-The current workspace already includes generated MP3s and a trained `saved_models/shimmer.pt`. You can run inference or live monitoring immediately with the installed dependencies. See [RESULTS.md](RESULTS.md) for measured synthetic-test results and their limits. Choose a new `--output` path if you rerun generation or training.
+The current workspace already includes generated MP3s and a trained `saved_models/shimmer.pt`. You can run inference or live monitoring immediately with the installed dependencies. See [results](docs/RESULTS.md) for measured synthetic-test results and their limits. Choose a new `--output` path if you rerun generation or training.
 
 Run commands from this project directory in PowerShell. Python 3.10 or newer is required; this workspace was tested with Python 3.12. Install dependencies with:
 
@@ -17,8 +40,8 @@ If an earlier installation produces `RuntimeError: Numpy is not available`, rest
 ## Mix two complete sounds
 
 ```powershell
-python mix_audio.py pair encounter-sounds/Babore-call.ogg shimmer.mp3 babore-shimmer.mp3
-python mix_audio.py pair encounter-sounds/Twilat-call.ogg shimmer.mp3 twilat-shimmer.mp3 --offset 0.15 --shimmer-db -6
+python -m encounter_detector.mix_audio pair encounter-sounds/Babore-call.ogg shimmer.mp3 babore-shimmer.mp3
+python -m encounter_detector.mix_audio pair encounter-sounds/Twilat-call.ogg shimmer.mp3 twilat-shimmer.mp3 --offset 0.15 --shimmer-db -6
 ```
 
 Both start at the same time by default. `--offset` delays shimmer; gains are in dB. Output keeps the longest tail and is scaled if needed to prevent clipping. `--duration` adds padding but refuses to truncate either input. A single-pair export uses 44.1 kHz mono by default.
@@ -26,7 +49,7 @@ Both start at the same time by default. `--offset` delays shimmer; gains are in 
 To export all 55 complete call/shimmer overlays as MP3s under `combined-sounds/`:
 
 ```powershell
-python mix_audio.py pairs
+python -m encounter_detector.mix_audio pairs
 ```
 
 These clean full-length files are separate from the varied training windows described below. Do not randomly split these together with their augmented derivatives; use the generated manifest's source assignments.
@@ -34,7 +57,7 @@ These clean full-length files are separate from the varied training windows desc
 ## Generate labeled MP3s
 
 ```powershell
-python mix_audio.py dataset
+python -m encounter_detector.mix_audio dataset
 ```
 
 With the supplied 55 calls and the default 12 variants, this exports **1,320 MP3s** plus `dataset/manifest.json`. Each call produces 12 shimmer-positive / negative pairs. Variants include different volumes, offsets, partial shimmer windows, and low-level noise. Every sixth pair has no call, giving shimmer-only positives and quiet negatives. No background music is added. Training files use 16 kHz mono and four-second windows.
@@ -46,9 +69,9 @@ Use `--variants 30 --output dataset_v2` for more variants. Output directories mu
 ## Train and predict
 
 ```powershell
-python train.py
-python inference.py babore-shimmer.mp3
-python inference.py encounter-sounds/Babore-call.ogg
+python -m encounter_detector.train
+python -m encounter_detector.inference babore-shimmer.mp3
+python -m encounter_detector.inference encounter-sounds/Babore-call.ogg
 ```
 
 Training uses a logits-based loss, small frequency masks, early stopping on validation loss, and a threshold calibrated on validation scores. `--max-fpr 0.01` sets an **empirical validation-window** false-positive limit; it does not guarantee a live false-alarm rate. With 96 negative validation windows, this allows zero observed false positives. The held-out test split is evaluated after model/threshold selection. Check `saved_models/shimmer.metrics.json` for precision, recall, confusion counts, and per-file test scores. The checkpoint stores preprocessing and threshold settings so inference uses the same parameters.
@@ -60,10 +83,10 @@ Before relying on automatic stopping, collect separate music-off gameplay sessio
 ## Live speaker loopback and automation integration
 
 ```powershell
-python live_detect.py --list-devices
-python live_detect.py
+python -m encounter_detector.live_detect --list-devices
+python -m encounter_detector.live_detect
 # Optional: use an exact id printed above:
-python live_detect.py --speaker "OUTPUT_DEVICE_ID" --hits 2
+python -m encounter_detector.live_detect --speaker "OUTPUT_DEVICE_ID" --hits 2
 ```
 
 This listens to the default output device, including other applications using that device. It never changes speaker volume or mute. Capture runs independently of inference; an overflow or device error stops monitoring with an error instead of silently dropping audio. Recording starts only when you run the live command. The output device should already be playing at its normal volume, with game music disabled.
@@ -85,7 +108,7 @@ The GUI is organized into eight tabs:
 
 | Tab | Purpose |
 | --- | --- |
-| Controls | Start/Stop, audio status, and the 15-second window-close countdown |
+| Controls | Start/Stop, audio status, and the configurable window-close countdown |
 | Locations | Select Run, the name-header rectangle, and the Roblox window X |
 | Targets | Choose listed names, shimmering animals, corrupted animals, or all three |
 | Names | Edit the protected-name textbox, one per line or comma-separated |
@@ -137,7 +160,7 @@ Stop or closing the GUI terminates its automation process. Review a stopped enco
 The CLI equivalent using saved GUI settings is:
 
 ```powershell
-python live_detect.py --auto-run --settings runtime/automation.json --click-position 1000 750 --run-delay 5 --backup-delay 8
+python -m encounter_detector.live_detect --auto-run --settings runtime/automation.json --click-position 1000 750 --run-delay 5 --backup-delay 8
 ```
 
 CLI coordinates and first-click delay come from the arguments. `--backup-delay` overrides the saved backup delay; otherwise its saved value or the 8-second default is used. The settings supply the name region, stop-list text, name-check toggle and noise threshold. The purple-header toggle is independent of name reading. GUI automation always reads names, so supply its saved settings and selected header region when using `--auto-run`. Without `--auto-run`, the CLI can monitor audio only. Ctrl+C stops the CLI and PyAutoGUI's corner fail-safe remains enabled. In-game OCR accuracy and transition timing require manual testing.
@@ -154,7 +177,7 @@ Use **Test alarm** in Timers to preview the current audio, volume and alarm dura
 
 Moving the mouse during either phase permanently cancels automatic closing for that alert, even if the mouse returns to its starting position. The alarm still finishes its configured duration. Movement is polled about every 50 milliseconds. At click time, Roblox Player must be focused and the selected point must belong to that window. A moved or obscured target, another focused app, invalid/missing coordinates, or alarm playback failure cancels the click. A browser's Roblox page is not treated as Roblox Player. System volume and mute settings are not changed.
 
-The Controls tab displays alert/cancellation/close status and a countdown from the configured total close time (default 15 seconds), aligned to the backend close deadline. Stop or closing the GUI terminates the waiting detector process. Start becomes available again when the process ends; no flag cleanup is required. Logs include `rare_alert`, `auto_exit_cancelled`, and `auto_exit_clicked`. The final event means the click was sent, not that closure was visually verified. The standalone `test_roblox_exit.py` remains a keyboard diagnostic only and is not used by the main program.
+The Controls tab displays alert/cancellation/close status and a countdown from the configured total close time (default 15 seconds), aligned to the backend close deadline. Stop or closing the GUI terminates the waiting detector process. Start becomes available again when the process ends; no flag cleanup is required. Logs include `rare_alert`, `auto_exit_cancelled`, and `auto_exit_clicked`. The final event means the click was sent, not that closure was visually verified. The standalone `tools/test_roblox_exit.py` remains a keyboard diagnostic only and is not used by the main program.
 
 No additional packages are required. Countdown timing, mouse cancellation, target protection and coordinate clicking are covered by simulated tests. Actual window closure needs a manual in-game test; no real close-button clicks were issued during implementation.
 

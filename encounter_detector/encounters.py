@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import time
 
-from run_automation import validate_interval, validate_backup_delay
+from .run_automation import validate_interval, validate_backup_delay
 
 
 def scan_delay(click_delay):

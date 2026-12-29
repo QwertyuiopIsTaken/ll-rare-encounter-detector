@@ -7,7 +7,7 @@ import random
 
 import numpy as np
 
-from audio_utils import AUDIO_EXTENSIONS, add_at, load_audio, peak_limit, save_audio
+from .audio_utils import AUDIO_EXTENSIONS, add_at, load_audio, peak_limit, save_audio
 
 
 def db_gain(db):

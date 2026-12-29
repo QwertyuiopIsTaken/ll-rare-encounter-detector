@@ -4,7 +4,7 @@ from ctypes import wintypes
 import os
 from pathlib import Path
 import time
-from alarm_audio import AlarmSettings, start_alarm
+from .alarm_audio import AlarmSettings, start_alarm
 
 
 def roblox_foreground():

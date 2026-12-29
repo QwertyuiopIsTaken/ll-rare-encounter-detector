@@ -10,14 +10,14 @@ from types import SimpleNamespace
 import numpy as np
 import torch
 
-from audio_utils import add_at, fixed_window, load_audio, save_audio, window_starts
-from cnn import CNNNetwork
-from features import AudioConfig, LogMel
-from inference import ShimmerDetector
-from live_detect import DetectionLatch, capture_loop
-from mix_audio import overlay, split_sources
-from train import calibrate_threshold, metrics
-from transition_dataset import read_manifest
+from encounter_detector.audio_utils import add_at, fixed_window, load_audio, save_audio, window_starts
+from encounter_detector.cnn import CNNNetwork
+from encounter_detector.features import AudioConfig, LogMel
+from encounter_detector.inference import ShimmerDetector
+from encounter_detector.live_detect import DetectionLatch, capture_loop
+from encounter_detector.mix_audio import overlay, split_sources
+from encounter_detector.train import calibrate_threshold, metrics
+from encounter_detector.transition_dataset import read_manifest
 
 
 class PipelineTests(unittest.TestCase):

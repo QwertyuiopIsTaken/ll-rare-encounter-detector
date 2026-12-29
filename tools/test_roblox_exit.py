@@ -7,7 +7,7 @@ import math
 from pathlib import Path
 import time
 
-from rare_alert import roblox_foreground
+from encounter_detector.rare_alert import roblox_foreground
 
 
 def send_exit(mouse, foreground=roblox_foreground, hold=0.15, gap=1.0, sleep=time.sleep):
@@ -40,7 +40,7 @@ def main():
     args = parser.parse_args()
     if not 0 <= args.countdown <= 60 or not math.isfinite(args.hold) or not 0.01 <= args.hold <= 2 or not math.isfinite(args.gap) or not 0.1 <= args.gap <= 10:
         parser.error("countdown: 0-60; hold: 0.01-2 seconds; gap: 0.1-10 seconds")
-    log = Path(__file__).resolve().parent / "runtime/exit_test.log"
+    log = Path(__file__).resolve().parent.parent / "runtime/exit_test.log"
     log.parent.mkdir(parents=True, exist_ok=True)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s",
                         handlers=[logging.StreamHandler(), logging.FileHandler(log, mode="w", encoding="utf-8")])

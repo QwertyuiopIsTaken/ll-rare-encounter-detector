@@ -23,4 +23,4 @@ Additional smoke checks:
 - The Windows Realtek output device was enumerated successfully. Hardware recording was not started during verification.
 - `saved_models/shimmer.metrics.json` contains full training history and test scores. `saved_models/streaming_check.json` contains the extra synthetic stream results.
 
-These measurements describe the initial audio-model verification. Launch the current desktop controller with `python main.py`; stop flags are no longer created or required. See `README.md` for the tabbed GUI, target choices, global shortcuts, history, and window-close countdown. Actual game behavior still requires an in-game test.
+These measurements describe the initial audio-model verification. Launch the current desktop controller with `python main.py`; stop flags are no longer created or required. See [README](../README.md) for the tabbed GUI, target choices, global shortcuts, history, and window-close countdown. Actual game behavior still requires an in-game test.

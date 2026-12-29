@@ -1,7 +1,7 @@
 import unittest
 import threading
 from unittest.mock import Mock, patch
-from gui import AutomationGUI
+from encounter_detector.gui import AutomationGUI
 
 
 class GUIControlTests(unittest.TestCase):
@@ -15,7 +15,7 @@ class GUIControlTests(unittest.TestCase):
     def test_preview_uses_current_settings_without_automation_or_close(self):
         gui = self.preview_gui()
         failed = threading.Event()
-        with patch("gui.start_alarm", return_value=failed) as play, patch("gui.subprocess.Popen") as launch:
+        with patch("encounter_detector.gui.start_alarm", return_value=failed) as play, patch("encounter_detector.gui.subprocess.Popen") as launch:
             gui.test_alarm()
             config = play.call_args.args[0]
             self.assertEqual((config.alarm_seconds, config.volume_percent), (7, 35))
@@ -34,7 +34,7 @@ class GUIControlTests(unittest.TestCase):
     def test_invalid_preview_settings_and_playback_failure(self):
         gui = self.preview_gui()
         gui.settings.return_value['alarm_volume'] = '101'
-        with patch("gui.start_alarm") as play, patch("gui.messagebox.showerror") as error:
+        with patch("encounter_detector.gui.start_alarm") as play, patch("encounter_detector.gui.messagebox.showerror") as error:
             gui.test_alarm()
             error.assert_called_once()
             play.assert_not_called()
@@ -52,7 +52,7 @@ class GUIControlTests(unittest.TestCase):
         gui.backup_delay = Mock()
         gui.backup_delay.get.return_value = "0"
         gui.window = Mock()
-        with patch("gui.messagebox.showerror") as error, patch("gui.subprocess.Popen") as launch:
+        with patch("encounter_detector.gui.messagebox.showerror") as error, patch("encounter_detector.gui.subprocess.Popen") as launch:
             gui.start()
             error.assert_called_once()
             launch.assert_not_called()
@@ -74,7 +74,7 @@ class GUIControlTests(unittest.TestCase):
         gui.interval = Mock()
         gui.interval.get.return_value = "21"
         gui.window = Mock()
-        with patch("gui.messagebox.showerror") as error, patch("gui.subprocess.Popen") as launch:
+        with patch("encounter_detector.gui.messagebox.showerror") as error, patch("encounter_detector.gui.subprocess.Popen") as launch:
             gui.start()
             error.assert_called_once()
             launch.assert_not_called()

@@ -12,15 +12,15 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
-from detection_options import DetectionOptions
-from encounter_history import EncounterHistory
-from global_hotkeys import GlobalHotkeys, parse_hotkey
-from gui import AutomationGUI
+from encounter_detector.detection_options import DetectionOptions
+from encounter_detector.encounter_history import EncounterHistory
+from encounter_detector.global_hotkeys import GlobalHotkeys, parse_hotkey
+from encounter_detector.gui import AutomationGUI
 
 
 class DetectionOptionTests(unittest.TestCase):
     def test_disabled_matching_and_color_still_read_name_for_logging(self):
-        import name_vision
+        from encounter_detector import name_vision
         requests, results, stopped = queue.Queue(), queue.Queue(), __import__("threading").Event()
         requests.put((1, 0, 4, 1))
         class Screen:
@@ -31,7 +31,7 @@ class DetectionOptionTests(unittest.TestCase):
             def put(self, row):
                 results.put(row)
                 stopped.set()
-        with patch.object(stopped, "wait", return_value=False), patch("name_vision.time.monotonic", return_value=3.5), patch.dict(sys.modules, {"mss": SimpleNamespace(mss=Screen)}), patch("name_vision.read_name", return_value=("Duskit", .99)) as ocr, patch("name_vision.classify_name") as match, patch("name_vision.purple_header_stats") as color:
+        with patch.object(stopped, "wait", return_value=False), patch("encounter_detector.name_vision.time.monotonic", return_value=3.5), patch.dict(sys.modules, {"mss": SimpleNamespace(mss=Screen)}), patch("encounter_detector.name_vision.read_name", return_value=("Duskit", .99)) as ocr, patch("encounter_detector.name_vision.classify_name") as match, patch("encounter_detector.name_vision.purple_header_stats") as color:
             name_vision.vision_loop({}, {"duskit": "Duskit"}, requests, Results(), stopped, None,
                                    detect_corrupted=False, read_names=True, match_names=False)
             ocr.assert_called_once()
@@ -45,7 +45,7 @@ class DetectionOptionTests(unittest.TestCase):
             DetectionOptions(*choices).validate()
 
     def test_disabled_shimmer_does_not_load_model(self):
-        with patch("inference.ShimmerDetector") as model:
+        with patch("encounter_detector.inference.ShimmerDetector") as model:
             self.assertIsNone(DetectionOptions(False, False, True).load_detector("missing.pt"))
             model.assert_not_called()
 
@@ -58,7 +58,7 @@ class DetectionOptionTests(unittest.TestCase):
         DetectionOptions(False, True, False).validate({})
 
     def test_live_runner_keeps_ocr_but_skips_ai_and_ignores_old_flag(self):
-        import live_detect
+        from encounter_detector import live_detect
         with tempfile.TemporaryDirectory(dir=Path.cwd()) as directory:
             folder = Path(directory)
             settings = folder / "automation.json"
@@ -78,7 +78,7 @@ class DetectionOptionTests(unittest.TestCase):
             mouse = SimpleNamespace(FAILSAFE=True, onScreen=lambda *a: True, click=Mock())
             output = io.StringIO()
             args = ["live_detect.py", "--auto-run", "--click-position", "50", "50", "--settings", str(settings), "--event-dir", str(folder)]
-            with patch.object(sys, "argv", args), patch.dict(sys.modules, {"soundcard": soundcard, "pyautogui": mouse}), patch("live_detect.queue.Queue", side_effect=queues), patch("live_detect.threading.Thread"), patch("live_detect.make_engine") as ocr, patch("inference.ShimmerDetector") as model, contextlib.redirect_stdout(output):
+            with patch.object(sys, "argv", args), patch.dict(sys.modules, {"soundcard": soundcard, "pyautogui": mouse}), patch("encounter_detector.live_detect.queue.Queue", side_effect=queues), patch("encounter_detector.live_detect.threading.Thread"), patch("encounter_detector.live_detect.make_engine") as ocr, patch("encounter_detector.inference.ShimmerDetector") as model, contextlib.redirect_stdout(output):
                 with self.assertRaisesRegex(RuntimeError, "test finished"):
                     live_detect.main()
                 model.assert_not_called()
@@ -106,7 +106,7 @@ class HistoryTests(unittest.TestCase):
     def test_clear_persists_without_deleting_journal(self):
         with tempfile.TemporaryDirectory(dir=Path.cwd()) as directory:
             folder = Path(directory)
-            journal = folder / "encounters.jsonl"
+            journal = folder / "encounter_detector.encounters.jsonl"
             journal.write_text(json.dumps({"event": "encounter", "id": 1, "time_unix": 10}) + "\n")
             history = EncounterHistory(folder / "history.json")
             history.load(journal)

@@ -23,5 +23,5 @@ class DetectionOptions:
     def load_detector(self, path, threshold=None):
         if not self.shimmer:
             return None
-        from inference import ShimmerDetector
+        from .inference import ShimmerDetector
         return ShimmerDetector(path, threshold=threshold)

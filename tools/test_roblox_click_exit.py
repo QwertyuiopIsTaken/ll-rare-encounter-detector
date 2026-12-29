@@ -6,9 +6,9 @@ import math
 from pathlib import Path
 import time
 
-from rare_alert import roblox_foreground, root_window_at
+from encounter_detector.rare_alert import roblox_foreground, root_window_at
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parent.parent
 STEPS = ("menu", "leave", "confirm")
 
 

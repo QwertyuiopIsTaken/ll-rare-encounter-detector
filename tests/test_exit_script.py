@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import Mock
 
-from test_roblox_exit import send_exit
+from tools.test_roblox_exit import send_exit
 
 
 class ExitScriptTests(unittest.TestCase):

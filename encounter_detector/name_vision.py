@@ -4,9 +4,9 @@ import time
 from pathlib import Path
 import json
 
-from encounters import classify_name, normalize_name
-from header_color import purple_header_stats
-from ocr_preprocess import crop_diagnosis
+from .encounters import classify_name, normalize_name
+from .header_color import purple_header_stats
+from .ocr_preprocess import crop_diagnosis
 
 
 def save_unknown_crop(image, directory, encounter_id, attempt, region, text, confidence, click_number=1):

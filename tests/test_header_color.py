@@ -8,8 +8,8 @@ from unittest.mock import patch
 
 import numpy as np
 
-from header_color import purple_header_stats
-from name_vision import vision_loop
+from encounter_detector.header_color import purple_header_stats
+from encounter_detector.name_vision import vision_loop
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
@@ -50,7 +50,7 @@ class HeaderColorTests(unittest.TestCase):
             def put(self, row):
                 results.put(row)
                 stopped.set()
-        with patch.object(stopped, "wait", return_value=False), patch("name_vision.time.monotonic", return_value=13), patch.dict("sys.modules", {"mss": SimpleNamespace(mss=Screen)}), patch("name_vision.read_name", return_value=("Kabunga", .99)) as read:
+        with patch.object(stopped, "wait", return_value=False), patch("encounter_detector.name_vision.time.monotonic", return_value=13), patch.dict("sys.modules", {"mss": SimpleNamespace(mss=Screen)}), patch("encounter_detector.name_vision.read_name", return_value=("Kabunga", .99)) as read:
             vision_loop({}, {}, requests, Results(), stopped, None, enabled, read_names)
         return results.get_nowait(), read.call_count
 

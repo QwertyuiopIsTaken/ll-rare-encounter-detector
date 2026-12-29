@@ -1,6 +1,6 @@
 """Shared click-delay validation and position selection."""
 import math
-from click_position import select_click_position
+from .click_position import select_click_position
 
 MAX_CLICK_INTERVAL = 20.0
 MIN_CLICK_INTERVAL = 4.0
