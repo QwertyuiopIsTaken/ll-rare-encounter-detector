@@ -144,6 +144,16 @@ python live_detect.py --auto-run --settings runtime/automation.json --click-posi
 
 CLI coordinates and first-click delay come from the arguments. `--backup-delay` overrides the saved backup delay; otherwise its saved value or the 8-second default is used. The settings supply the name region, stop-list text, name-check toggle and noise threshold. The purple-header toggle is independent of name reading. Without a settings file, automation is audio-only; without `--auto-run`, the CLI only monitors audio. Ctrl+C stops the CLI and PyAutoGUI's corner fail-safe remains enabled. In-game OCR accuracy and transition timing require manual testing.
 
+## Rare-animal alarm and unattended exit
+
+A shimmer, protected-name match or purple-header detection stops the automation and starts a five-second beep alarm. After those five seconds, the program waits ten more seconds. If the mouse has not moved at any point since the alert started, it sends **Esc**, **L**, then **Enter**, with a short delay between keys. This implements the requested Roblox exit sequence. Operational pauses and OCR/capture errors do not trigger the alarm or automatic exit.
+
+Moving the mouse during either phase permanently cancels the automatic exit for that alert, even if the mouse returns to its starting position. The alarm still finishes its five seconds. Movement is polled about every 50 milliseconds. Mouse movement or a focus change also cancels remaining keys if the sequence has already begun. Keys are sent only when the same Roblox Player window that was focused at the start remains focused; another app or a browser's Roblox page cannot receive them through this feature. If beep playback fails, the automatic exit is cancelled. System volume/mute settings are not changed.
+
+The GUI displays the alert/cancellation/exit status and remains responsive. Its Stop button or closing the GUI terminates the waiting automation process. The saved stop flag remains in place and prevents automatic rearming. Logs include `rare_alert`, `auto_exit_cancelled`, `auto_exit_key`, and `auto_exit_sent`. The last event means the keys were sent, not that the game's exit was visually verified.
+
+This feature uses Windows' built-in beep API and requires no additional packages. Timing, mouse cancellation, focus protection and key order are covered by simulated tests. Audible playback and the real game menu sequence require a manual in-game test.
+
 ## Checks
 
 ```powershell

@@ -229,6 +229,12 @@ class AutomationGUI:
             if kind == "shimmer":
                 self.detected = True
                 self.status.set("Shimmer detected — automation stopped.")
+            if kind == "rare_alert":
+                self.status.set("Rare animal found! Alarm: 5 seconds, then 10 seconds to move your mouse and cancel exit.")
+            if kind == "auto_exit_cancelled":
+                self.status.set(f"Automatic exit cancelled: {event['reason']}. Automation remains stopped.")
+            if kind == "auto_exit_sent":
+                self.status.set("Esc, L, Enter sent to Roblox. Automation remains stopped.")
         if (self.process is not None and self.process.poll() is not None
                 and not self.reader.is_alive() and self.messages.empty()):
             code = self.process.returncode

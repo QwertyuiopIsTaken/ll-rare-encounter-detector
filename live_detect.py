@@ -18,6 +18,7 @@ from inference import ShimmerDetector
 from run_automation import select_click_position, validate_interval, validate_backup_delay
 from encounters import EncounterOnset, EncounterPolicy, parse_names, EncounterJournal, ClickScanGate
 from name_vision import make_engine, vision_worker
+from rare_alert import notify_rare
 
 
 class DetectionLatch:
@@ -169,6 +170,9 @@ def main():
             json.dump(event, flag, indent=2)
         print(json.dumps(event), flush=True)
         save_audio(args.event_audio, wave, detector.config.sample_rate)
+        if kind in ("legendary", "corrupted"):
+            stopped.set()
+            notify_rare(lambda event, **fields: print(json.dumps(journal.record(event, **fields)), flush=True))
     if args.auto_run:
         print("Auto Run enabled. Ctrl+C or move mouse to a screen corner to stop.", flush=True)
     try:
@@ -209,6 +213,8 @@ def main():
                     json.dump(event, flag, indent=2)
                 print(json.dumps(event), flush=True)
                 save_audio(args.event_audio, wave, detector.config.sample_rate)
+                stopped.set()
+                notify_rare(lambda event, **fields: print(json.dumps(journal.record(event, **fields)), flush=True))
                 return
             if args.auto_run:
                 now = time.monotonic()
