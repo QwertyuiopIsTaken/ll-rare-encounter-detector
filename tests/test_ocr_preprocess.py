@@ -9,7 +9,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from name_vision import read_name, save_unknown_crop
-from ocr_preprocess import crop_diagnosis, prepare_lettering
+from ocr_preprocess import crop_diagnosis
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
@@ -22,7 +22,6 @@ class OCRPreprocessTests(unittest.TestCase):
             diagnosis = crop_diagnosis(image)
             self.assertEqual(diagnosis["ocr_issue"], "no_bright_name_text")
             self.assertEqual(diagnosis["bright_text_fraction"], 0)
-            self.assertIsNone(prepare_lettering(image))
 
     def test_unknown_metadata_explains_missing_name_instead_of_generic_failure(self):
         with tempfile.TemporaryDirectory(dir=Path.cwd()) as directory:
@@ -42,21 +41,11 @@ class OCRPreprocessTests(unittest.TestCase):
         self.assertEqual(read_name(engine, np.zeros((41, 146, 3), dtype=np.uint8)), ("", 0))
         self.assertEqual(engine.call_count, 1)
 
-    @unittest.skipUnless(importlib.util.find_spec("rapidocr_onnxruntime"), "Optional OCR dependencies")
-    def test_real_ocr_fallback_recovers_small_igneol_lettering(self):
-        from name_vision import make_engine
-        font = Path("C:/Windows/Fonts/arialbd.ttf")
-        if not font.exists():
-            self.skipTest("Synthetic OCR fixture uses a Windows font")
-        engine = make_engine()
-        for size in (16, 18, 20):
-            with self.subTest(font_size=size):
-                image = Image.new("RGB", (146, 41), (40, 150, 190))
-                ImageDraw.Draw(image).text((42, 8), "Igneol", fill="white",
-                                          font=ImageFont.truetype(str(font), size))
-                text, confidence = read_name(engine, np.asarray(image)[:, :, ::-1].copy())
-                self.assertEqual(text, "Igneol")
-                self.assertGreater(confidence, .85)
+    def test_uncertain_lettering_uses_only_one_original_ocr_pass(self):
+        engine = Mock(return_value=([["Igneol", .6]], [0.01]))
+        image = np.full((41, 146, 3), 200, dtype=np.uint8)
+        self.assertEqual(read_name(engine, image), ("Igneol", .6))
+        self.assertEqual(engine.call_count, 1)
 
     @unittest.skipUnless(importlib.util.find_spec("rapidocr_onnxruntime"), "Optional OCR dependencies")
     def test_real_header_examples_and_empty_scenery_stay_correct(self):

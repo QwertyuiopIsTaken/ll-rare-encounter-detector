@@ -6,8 +6,8 @@ All 16 currently saved unknown crops show scenery or transition effects with no 
 
 Check the selected header rectangle while a battle is fully displayed. If it is correct, try an encounter delay of 6 seconds instead of 4: the existing rule will then scan at 5 seconds instead of 3. This is a configuration test, not a measured guarantee that every transition finishes by then. The OCR changes do not alter click timing or introduce header-transition confirmation.
 
-The reader now keeps confident original results, and uses one extra recognition pass for uncertain results when bright lettering is present. It isolates the letter mask, adds margins and enlarges it. Synthetic small Igneol lettering at 16, 18 and 20 pixels is read correctly with this fallback; the supplied real Kabunga/Mochibi header examples remain correct. These checks do not establish recognition accuracy for every game font or effect.
+The uncertain-lettering fallback has since been removed at the user's request. Each read uses the original selected crop only. Empty scenery remains unknown. Diagnostic metadata and `name_checked` events still include `ocr_issue`, `bright_text_fraction`, and an explanatory reason; the diagnostic mask does not modify the OCR input.
 
-Blank scenery does not trigger the fallback or get guessed as an animal. Future unknown-crop metadata and `name_checked` events include `ocr_issue`, `bright_text_fraction`, and an explanatory `reason`. `no_bright_name_text` suggests checking transition timing and the region; `ocr_unreadable` means bright pixels are present but recognition still failed. The mask is a diagnostic heuristic, not proof that a valid header is present or absent.
+Fresh scans now start 0.5 seconds before **both** the first and backup clicks. Each click waits for its own completed check. This provides a second opportunity to read a late-appearing protected name, without pretending to recover letters absent from an earlier crop. A backup check cannot undo a first click that already fled the encounter.
 
 Original crops, logs, settings and the user's local scheduling/cursor edits are preserved.

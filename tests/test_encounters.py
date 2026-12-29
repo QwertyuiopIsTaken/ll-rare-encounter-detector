@@ -85,8 +85,8 @@ class EncounterTests(unittest.TestCase):
         self.assertEqual(policy.decide(19, True), "backup_click")
 
     def test_delay_and_automatic_scan_time(self):
-        self.assertEqual(scan_delay(4), 3)
-        self.assertEqual(scan_delay(20), 19)
+        self.assertEqual(scan_delay(4), 3.5)
+        self.assertEqual(scan_delay(20), 19.5)
         for value in (3.9, 20.1, float("nan")):
             with self.assertRaises(ValueError): scan_delay(value)
 
@@ -145,11 +145,11 @@ class EncounterTests(unittest.TestCase):
             return [["Geklow", .99]], [.04]
         self.assertEqual(read_name(engine, np.zeros((20, 100, 3))), ("Geklow", .99))
 
-    def test_vision_starts_exactly_one_second_before_click_and_logs_each_read(self):
+    def test_vision_starts_half_second_before_click_and_logs_each_read(self):
         clock, captures = [100.0], []
         requests, results, stopped = queue.Queue(), queue.Queue(), threading.Event()
         requests.put((7, 100, 120))
-        reads = iter([("NewAnimal", .99), ("", 0), ("Duskit", .99)])
+        reads = iter([("NewAnimal", .99), ("Duskit", .99)])
         def wait(seconds):
             clock[0] += max(0, seconds)
             return stopped.is_set()
@@ -165,9 +165,9 @@ class EncounterTests(unittest.TestCase):
                 if row[1] == "legendary": stopped.set()
         with patch.object(stopped, "wait", side_effect=wait), patch("name_vision.time.monotonic", side_effect=lambda: clock[0]), patch.dict("sys.modules", {"mss": SimpleNamespace(mss=Screen)}), patch("name_vision.read_name", side_effect=lambda *a: next(reads)):
             vision_loop({}, parse_names("Duskit"), requests, Results(), stopped, None)
-        self.assertAlmostEqual(captures[0], 119)
-        self.assertTrue(all(119 <= value < 120 for value in captures))
-        self.assertEqual([results.get_nowait()[1] for _ in range(3)], ["not_listed", "unreadable", "legendary"])
+        self.assertAlmostEqual(captures[0], 119.5)
+        self.assertTrue(all(119.5 <= value < 120 for value in captures))
+        self.assertEqual([results.get_nowait()[1] for _ in range(2)], ["not_listed", "legendary"])
 
     def test_journal_links_name_and_click_to_encounter_and_preserves_unknown(self):
         with tempfile.TemporaryDirectory(dir=Path.cwd()) as folder:

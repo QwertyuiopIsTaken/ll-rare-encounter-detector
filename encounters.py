@@ -10,7 +10,7 @@ from run_automation import validate_interval, validate_backup_delay
 
 
 def scan_delay(click_delay):
-    return validate_interval(click_delay) - 1.0
+    return validate_interval(click_delay) - 0.5
 
 
 def normalize_name(text):
@@ -103,7 +103,7 @@ class EncounterPolicy:
             if outcome in ("legendary", "corrupted"):
                 self.pending["suspected"] = True
 
-    def decide(self, now, audio_safe, suspicious=False):
+    def decide(self, now, audio_safe, suspicious=False, scan_ready=True):
         if suspicious:
             self.cancel_backup()
         if not self.pending:
@@ -111,6 +111,8 @@ class EncounterPolicy:
                 if now > self.backup_due + 0.35 or not audio_safe:
                     self.cancel_backup()
                     return "pause"
+                if not scan_ready:
+                    return "wait"
                 self.cancel_backup()
                 return "backup_click"
             return "wait"
@@ -121,9 +123,34 @@ class EncounterPolicy:
         if (now > event["due"] + 0.35 or not audio_safe
                 or event["suspected"]):
             return "pause"
+        if not scan_ready:
+            return "wait"
         self.pending = None
         self.rearm_after = now + 1.0
         return "click"
+
+
+class ClickScanGate:
+    """A first-click result must never authorize its later backup click."""
+    def __init__(self):
+        self.key = None
+        self.requested = self.done = False
+
+    def target(self, encounter_id, click_number, due):
+        key = (encounter_id, click_number, due)
+        if key != self.key:
+            self.key = key
+            self.requested = self.done = False
+
+    def should_request(self, now):
+        if self.key[2] is not None and not self.requested and now >= self.key[2] - 0.5:
+            self.requested = True
+            return True
+        return False
+
+    def complete(self, encounter_id, click_number):
+        if self.key and self.key[:2] == (encounter_id, click_number):
+            self.done = True
 
 
 class EncounterJournal:

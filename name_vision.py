@@ -6,18 +6,18 @@ import json
 
 from encounters import classify_name
 from header_color import purple_header_stats
-from ocr_preprocess import crop_diagnosis, prepare_lettering
+from ocr_preprocess import crop_diagnosis
 
 
-def save_unknown_crop(image, directory, encounter_id, attempt, region, text, confidence):
+def save_unknown_crop(image, directory, encounter_id, attempt, region, text, confidence, click_number=1):
     """Save the exact unprocessed crop and metadata; never a full-screen capture."""
     from PIL import Image
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
-    stem = f"encounter_{encounter_id}_read_{attempt + 1}_{time.time_ns()}"
+    stem = f"encounter_{encounter_id}_click_{click_number}_read_{attempt + 1}_{time.time_ns()}"
     path = directory / (stem + ".png")
     Image.fromarray(image[:, :, ::-1].copy()).save(path)
-    metadata = {"id": encounter_id, "attempt": attempt + 1, "time_unix": time.time(),
+    metadata = {"id": encounter_id, "click_number": click_number, "attempt": attempt + 1, "time_unix": time.time(),
                 "region": region, "ocr_text": text, "confidence": float(confidence),
                 **crop_diagnosis(image), "crop_path": str(path.resolve())}
     sidecar = path.with_suffix(".json")
@@ -41,18 +41,7 @@ def read_name(engine, image):
         text, confidence = result[0][0].strip(), float(result[0][1])
         return (text, confidence) if text else ("", 0.0)
 
-    text, confidence = candidate(result)
-    if text and confidence >= 0.95:
-        return text, confidence
-    # One bounded extra recognition pass for small/low-contrast name lettering.
-    # Empty scenery has no lettering mask, so it is never enlarged into a guess.
-    fallback = prepare_lettering(image)
-    if fallback is not None:
-        fallback_result, _ = engine(fallback, use_det=False, use_cls=False)
-        fallback_text, fallback_confidence = candidate(fallback_result)
-        if fallback_text and fallback_confidence > confidence + 0.03:
-            return fallback_text, fallback_confidence
-    return text, confidence
+    return candidate(result)
 
 
 def vision_loop(region, protected, requests, results, stopped, engine,
@@ -62,34 +51,43 @@ def vision_loop(region, protected, requests, results, stopped, engine,
     with mss.mss() as screen:
         while not stopped.is_set():
             try:
-                encounter_id, onset, due = requests.get(timeout=0.1)
+                request = requests.get(timeout=0.1)
+                encounter_id, onset, due = request[:3]
+                click_number = request[3] if len(request) > 3 else 1
             except queue.Empty:
                 continue
-            # The scan wait is always exactly one second less than click delay.
-            for attempt in range(4):
-                target = due - 1.0 + attempt * 0.15
+            # Two fresh captures close to each click, including the backup.
+            finished = False
+            completed_reads = 0
+            for attempt in range(2):
+                target = due - 0.5 + attempt * 0.2
                 if stopped.wait(max(0, target - time.monotonic())):
                     return
                 if stopped.is_set() or time.monotonic() >= due:
                     break
                 image = np.asarray(screen.grab(region))[:, :, :3].copy()
                 if detect_corrupted and purple_header_stats(image)["detected"]:
-                    results.put((encounter_id, "corrupted", "", time.monotonic()))
+                    results.put((encounter_id, "corrupted", "", time.monotonic(), {"click_number": click_number}))
+                    finished = True
                     break
+                completed_reads += 1
                 if not read_names:
                     continue
                 text, confidence = read_name(engine, image)
                 outcome, name = classify_name(text, confidence, protected)
-                details = {"confidence": float(confidence)}
+                details = {"confidence": float(confidence), "click_number": click_number}
                 if diagnostics_dir is not None and (outcome == "unreadable" or name.casefold() == "unknown"):
                     details.update(crop_diagnosis(image))
                     try:
-                        details.update(save_unknown_crop(image, diagnostics_dir, encounter_id, attempt, region, text, confidence))
+                        details.update(save_unknown_crop(image, diagnostics_dir, encounter_id, attempt, region, text, confidence, click_number))
                     except OSError as exc:
                         details["diagnostic_error"] = str(exc)
                 results.put((encounter_id, outcome, name, time.monotonic(), details))
                 if outcome == "legendary":
+                    finished = True
                     break
+            if not finished:
+                results.put((encounter_id, "scan_complete" if completed_reads == 2 else "scan_incomplete", "", time.monotonic(), {"click_number": click_number}))
 
 
 def vision_worker(*args):

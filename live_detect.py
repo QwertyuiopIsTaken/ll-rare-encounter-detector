@@ -16,7 +16,7 @@ from audio_utils import resample_audio, save_audio
 from features import rms
 from inference import ShimmerDetector
 from run_automation import select_click_position, validate_interval, validate_backup_delay
-from encounters import EncounterOnset, EncounterPolicy, parse_names, EncounterJournal
+from encounters import EncounterOnset, EncounterPolicy, parse_names, EncounterJournal, ClickScanGate
 from name_vision import make_engine, vision_worker
 
 
@@ -111,6 +111,7 @@ def main():
     latch = DetectionLatch(detector.threshold, args.hits, args.min_rms)
     journal = EncounterJournal(args.stop_file.parent / "encounters.jsonl")
     policy = None
+    scan_gate = ClickScanGate()
     settings = json.loads(args.settings.read_text(encoding="utf-8")) if args.settings else {}
     try:
         backup_delay = validate_backup_delay(args.backup_delay if args.backup_delay is not None else settings.get("backup_delay", 8.0))
@@ -222,15 +223,24 @@ def main():
                     if encounter_id is not None:
                         if previous_backup is not None:
                             print(json.dumps(journal.record("backup_cancelled", reason="Replacement encounter accepted", replacement_id=encounter_id)), flush=True)
-                        print(json.dumps(journal.begin(encounter_id) | {"delay": args.run_delay, "scan_delay": args.run_delay - 1}), flush=True)
-                        if screen_checks:
-                            requests.put_nowait((encounter_id, policy.pending["onset"], policy.pending["due"]))
+                        print(json.dumps(journal.begin(encounter_id) | {"delay": args.run_delay, "scan_delay": args.run_delay - 0.5}), flush=True)
                     else:
                         print(json.dumps(journal.record("sound_ignored",
                             reason=policy.last_rejection if fresh else "Audio not fresh",
                             backup_preserved=policy.backup_due is not None,
                             backup_in_seconds=max(0, policy.backup_due - now) if policy.backup_due is not None else None,
                             pending_encounter=policy.pending["id"] if policy.pending else None)), flush=True)
+                click_number = 1 if policy.pending else 2
+                scan_gate.target(journal.current["id"] if journal.current else None, click_number, policy.next_due)
+                if screen_checks and scan_gate.should_request(time.monotonic()):
+                    # Discard any queued obsolete job; an already running job has
+                    # its own encounter/click token and cannot approve this click.
+                    try:
+                        requests.get_nowait()
+                    except queue.Empty:
+                        pass
+                    requests.put_nowait((scan_gate.key[0], 0, policy.next_due, click_number))
+                    print(json.dumps(journal.record("scan_requested", click_number=click_number, seconds_before_click=0.5)), flush=True)
                 while not vision_results.empty():
                     result = vision_results.get_nowait()
                     encounter_id, outcome, name, observed = result[:4]
@@ -239,6 +249,11 @@ def main():
                         stop_event("paused", "Name verification error: " + name)
                         return
                     if journal.current and encounter_id == journal.current["id"]:
+                        if outcome in ("scan_complete", "scan_incomplete"):
+                            if outcome == "scan_complete":
+                                scan_gate.complete(encounter_id, details.get("click_number", 1))
+                            print(json.dumps(journal.record(outcome, **details)), flush=True)
+                            continue
                         if outcome == "corrupted":
                             stop_event("corrupted", "Purple name-header background detected")
                             return
@@ -248,9 +263,10 @@ def main():
                         policy.verify(encounter_id, outcome, observed)
                         print(json.dumps(journal.name_read(outcome, name, **details) | {"outcome": outcome}), flush=True)
                 safe = fresh and score < detector.threshold and latch.consecutive == 0
-                action = policy.decide(time.monotonic(), safe, score >= detector.threshold)
+                action = policy.decide(time.monotonic(), safe, score >= detector.threshold,
+                                       scan_ready=not screen_checks or scan_gate.done)
                 if action == "pause":
-                    stop_event("paused", "Click skipped: shimmer suspicion, audio backlog, or overdue deadline")
+                    stop_event("paused", "Click skipped: shimmer suspicion, audio backlog, unfinished screen check, or overdue deadline")
                     return
                 if action in ("click", "backup_click"):
                     ag.click(*click_position, _pause=False)
