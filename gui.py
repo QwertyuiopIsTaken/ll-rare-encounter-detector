@@ -22,6 +22,7 @@ class AutomationGUI:
         self.process = None
         self.reader = None
         self.position = None
+        self.exit_position = None
         self.region = None
         self.activity = "Listening — waiting for an encounter"
         self.closing = False
@@ -58,6 +59,14 @@ class AutomationGUI:
         ttk.Label(frame, text="Backup click delay (seconds)").grid(row=11, column=0, sticky="w", pady=(8, 0))
         self.backup_box = ttk.Spinbox(frame, from_=1, to=60, increment=0.5, textvariable=self.backup_delay, width=12)
         self.backup_box.grid(row=11, column=1, sticky="w", pady=(8, 0))
+        self.exit_location = tk.StringVar(value="Not selected (alarm only)")
+        exit_frame = ttk.Frame(frame)
+        exit_frame.grid(row=16, column=0, columnspan=2, sticky="ew", pady=(12, 0))
+        self.exit_button = ttk.Button(exit_frame, text="Select window close button", command=self.select_exit)
+        self.exit_button.pack(side="left")
+        self.exit_clear = ttk.Button(exit_frame, text="Disable auto-exit", command=self.clear_exit)
+        self.exit_clear.pack(side="left", padx=8)
+        ttk.Label(frame, textvariable=self.exit_location).grid(row=17, column=0, columnspan=2, sticky="w")
         ttk.Label(frame, text="Stop for these names — one per line, or comma-separated").grid(row=6, column=0, columnspan=2, sticky="w", pady=(10, 3))
         self.names_box = tk.Text(frame, height=5, width=48, wrap="word")
         self.names_box.grid(row=7, column=0, columnspan=2, sticky="ew")
@@ -98,8 +107,23 @@ class AutomationGUI:
         finally:
             self.window.deiconify()
 
+    def select_exit(self):
+        self.window.withdraw()
+        try:
+            position = select_click_position(self.window, prompt="Click the Roblox window's close (X) button to select its location.\nThis selection will not close the window. Escape cancels.")
+            if position is not None:
+                self.exit_position = position
+                self.exit_location.set(f"Window close: X {position[0]}, Y {position[1]}")
+        finally:
+            self.window.deiconify()
+
+    def clear_exit(self):
+        self.exit_position = None
+        self.exit_location.set("Not selected (alarm only)")
+
     def settings(self):
         return {"position": self.position, "name_region": self.region,
+                "exit_position": self.exit_position,
                 "detect_corrupted": self.detect_corrupted.get(),
                 "backup_delay": self.backup_delay.get(),
                 "delay": self.interval.get(), "verify_names": self.verify_names.get(),
@@ -115,6 +139,9 @@ class AutomationGUI:
         try:
             data = json.loads((ROOT / "runtime/automation.json").read_text(encoding="utf-8"))
             self.position = data.get("position")
+            self.exit_position = data.get("exit_position")
+            if self.exit_position:
+                self.exit_location.set(f"Window close: X {self.exit_position[0]}, Y {self.exit_position[1]}")
             self.region = data.get("name_region")
             self.interval.set(str(max(4.0, min(20.0, float(data.get("delay", 4.0))))))
             self.noise_db.set(data.get("noise_db", "-38"))
@@ -131,7 +158,7 @@ class AutomationGUI:
 
     def set_running(self, running):
         for control in (self.select_button, self.interval_box, self.start_button, self.clear_button,
-                        self.region_button, self.verify_box, self.names_box, self.noise_box, self.corrupted_box, self.backup_box):
+                        self.region_button, self.verify_box, self.names_box, self.noise_box, self.corrupted_box, self.backup_box, self.exit_button, self.exit_clear):
             control.configure(state="disabled" if running else "normal")
         self.stop_button.configure(state="normal" if running else "disabled")
 
@@ -233,8 +260,8 @@ class AutomationGUI:
                 self.status.set("Rare animal found! Alarm: 5 seconds, then 10 seconds to move your mouse and cancel exit.")
             if kind == "auto_exit_cancelled":
                 self.status.set(f"Automatic exit cancelled: {event['reason']}. Automation remains stopped.")
-            if kind == "auto_exit_sent":
-                self.status.set("Esc, L, Enter sent to Roblox. Automation remains stopped.")
+            if kind == "auto_exit_clicked":
+                self.status.set("Window close button clicked. Automation remains stopped.")
         if (self.process is not None and self.process.poll() is not None
                 and not self.reader.is_alive() and self.messages.empty()):
             code = self.process.returncode

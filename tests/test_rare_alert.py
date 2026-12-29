@@ -1,61 +1,66 @@
 import threading
 import unittest
-
 from rare_alert import run_alert
 
 
 class RareAlertTests(unittest.TestCase):
-    def simulate(self, movement=None, foreground=None, move_after_escape=False, alarm_error=False):
-        now, keys, events = [0.0], [], []
-        moved = [False]
+    def simulate(self, movement=None, foreground=None, alarm_error=False,
+                 exit_position=(1900, 10), point_window=42):
+        now, clicks, events = [0.0], [], []
         class Mouse:
             def position(self):
-                if moved[0] or (movement and movement(now[0])):
-                    return (101, 100)
-                return (100, 100)
-            def press(self, key, **kwargs):
-                keys.append((key, now[0]))
-                if move_after_escape:
-                    moved[0] = True
+                return (101, 100) if movement and movement(now[0]) else (100, 100)
+            def click(self, x, y, **kwargs): clicks.append(((x, y), now[0]))
+            def press(self, *args, **kwargs): raise AssertionError("No keyboard exit allowed")
         failure = threading.Event()
-        if alarm_error:
-            failure.set()
+        if alarm_error: failure.set()
         def emit(kind, **fields): events.append((kind, fields, now[0]))
-        run_alert(Mouse(), lambda: foreground(now[0]) if foreground else 42,
-                  emit, alarm=lambda: failure, clock=lambda: now[0],
-                  sleep=lambda seconds: now.__setitem__(0, now[0] + seconds))
-        return keys, events, now[0]
+        run_alert(Mouse(), lambda: foreground(now[0]) if foreground else 42, emit,
+                  alarm=lambda: failure, clock=lambda: now[0],
+                  sleep=lambda seconds: now.__setitem__(0, now[0] + seconds),
+                  exit_position=exit_position, window_at=lambda _: point_window)
+        return clicks, events, now[0]
 
-    def test_exit_starts_after_five_second_alarm_and_ten_more_seconds(self):
-        keys, events, _ = self.simulate()
-        self.assertEqual([key for key, _ in keys], ["esc", "l", "enter"])
-        self.assertAlmostEqual(keys[0][1], 15)
-        self.assertGreaterEqual(keys[1][1] - keys[0][1], .4 - 1e-8)
-        self.assertEqual(events[-1][0], "auto_exit_sent")
+    def test_close_click_after_five_second_alarm_and_ten_more_seconds(self):
+        clicks, events, _ = self.simulate()
+        self.assertEqual(len(clicks), 1)
+        self.assertEqual(clicks[0][0], (1900, 10))
+        self.assertAlmostEqual(clicks[0][1], 15)
+        self.assertEqual(events[-1][0], "auto_exit_clicked")
 
-    def test_mouse_movement_during_beeps_cancels_even_if_mouse_returns(self):
-        keys, events, ended = self.simulate(movement=lambda t: 2 <= t < 3)
-        self.assertEqual(keys, [])
+    def test_movement_during_beeps_cancels_even_if_mouse_returns(self):
+        clicks, events, ended = self.simulate(movement=lambda t: 2 <= t < 3)
+        self.assertEqual(clicks, [])
         self.assertTrue(any(event[0] == "auto_exit_cancelled" for event in events))
         self.assertGreaterEqual(ended, 5)
 
-    def test_mouse_movement_during_additional_ten_seconds_cancels(self):
-        keys, _, _ = self.simulate(movement=lambda t: t >= 12)
-        self.assertEqual(keys, [])
+    def test_movement_during_ten_second_wait_cancels(self):
+        self.assertEqual(self.simulate(movement=lambda t: t >= 12)[0], [])
 
-    def test_other_application_never_receives_keys(self):
-        keys, events, _ = self.simulate(foreground=lambda t: None)
-        self.assertEqual(keys, [])
-        self.assertEqual(events[-1][1]["reason"], "Roblox is not focused")
+    def test_other_application_never_receives_click(self):
+        self.assertEqual(self.simulate(foreground=lambda t: None)[0], [])
 
-    def test_switching_focus_during_countdown_cancels(self):
-        keys, _, _ = self.simulate(foreground=lambda t: 42 if t < 12 else None)
-        self.assertEqual(keys, [])
+    def test_focus_change_during_countdown_cancels(self):
+        self.assertEqual(self.simulate(foreground=lambda t: 42 if t < 12 else None)[0], [])
 
-    def test_movement_after_escape_cancels_remaining_keys(self):
-        keys, _, _ = self.simulate(move_after_escape=True)
-        self.assertEqual([key for key, _ in keys], ["esc"])
+    def test_obscured_or_moved_close_target_is_not_clicked(self):
+        clicks, events, _ = self.simulate(point_window=99)
+        self.assertEqual(clicks, [])
+        self.assertIn("obscured", events[-1][1]["reason"])
+
+    def test_no_selected_target_is_alarm_only(self):
+        clicks, events, _ = self.simulate(exit_position=None)
+        self.assertEqual(clicks, [])
+        self.assertIn("alarm only", events[-1][1]["reason"])
 
     def test_failed_alarm_never_exits_unattended(self):
-        keys, _, _ = self.simulate(alarm_error=True)
-        self.assertEqual(keys, [])
+        self.assertEqual(self.simulate(alarm_error=True)[0], [])
+
+    def test_roblox_can_be_focused_after_alarm_begins(self):
+        clicks, _, _ = self.simulate(foreground=lambda t: None if t < 1 else 42)
+        self.assertEqual(len(clicks), 1)
+
+    def test_invalid_target_cancels_without_click(self):
+        clicks, events, _ = self.simulate(exit_position=(1,))
+        self.assertEqual(clicks, [])
+        self.assertEqual(events[-1][1]["reason"], "Invalid window-close location")

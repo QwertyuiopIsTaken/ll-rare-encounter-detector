@@ -1,7 +1,7 @@
 """Selection overlay kept separate so it can be tested without opening windows."""
 
 
-def select_click_position(parent=None):
+def select_click_position(parent=None, prompt="Click the Run button location once to select it.\nEscape cancels."):
     import tkinter as tk
     result = []
     root = tk.Toplevel(parent) if parent is not None else tk.Tk()
@@ -10,7 +10,7 @@ def select_click_position(parent=None):
     root.attributes("-topmost", True)
     root.attributes("-alpha", 0.25)
     root.configure(background="black", cursor="crosshair")
-    tk.Label(root, text="Click the Run button location once to select it.\nEscape cancels.",
+    tk.Label(root, text=prompt,
              font=("Segoe UI", 20), fg="white", bg="black").pack(pady=30)
 
     def select(event):

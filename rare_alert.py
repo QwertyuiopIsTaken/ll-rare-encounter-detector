@@ -33,6 +33,18 @@ def roblox_foreground():
         kernel32.CloseHandle(handle)
 
 
+def root_window_at(position):
+    if os.name != "nt":
+        return None
+    user32 = ctypes.windll.user32
+    user32.WindowFromPoint.argtypes = [wintypes.POINT]
+    user32.WindowFromPoint.restype = wintypes.HWND
+    user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+    user32.GetAncestor.restype = wintypes.HWND
+    window = user32.WindowFromPoint(wintypes.POINT(int(position[0]), int(position[1])))
+    return user32.GetAncestor(window, 2) if window else None
+
+
 def start_alarm():
     failed = threading.Event()
     def beep():
@@ -49,7 +61,8 @@ def start_alarm():
     return failed
 
 
-def run_alert(mouse, foreground, emit, alarm=start_alarm, clock=time.monotonic, sleep=time.sleep):
+def run_alert(mouse, foreground, emit, alarm=start_alarm, clock=time.monotonic, sleep=time.sleep,
+              exit_position=None, window_at=root_window_at):
     """Mouse movement during either phase permanently cancels the exit sequence."""
     origin, target = tuple(mouse.position()), foreground()
     started = clock()
@@ -75,30 +88,31 @@ def run_alert(mouse, foreground, emit, alarm=start_alarm, clock=time.monotonic, 
     if cancelled:
         return
 
-    def allowed():
-        reason = cancellation()
-        if reason:
-            emit("auto_exit_cancelled", reason=reason)
-            return False
-        if target is None or foreground() != target:
-            emit("auto_exit_cancelled", reason="Roblox is not focused")
-            return False
-        return True
+    reason = cancellation()
+    if reason:
+        emit("auto_exit_cancelled", reason=reason)
+        return
+    if exit_position is None:
+        emit("auto_exit_cancelled", reason="No window-close location selected (alarm only)")
+        return
+    current = foreground()
+    if current is None or (target is not None and current != target):
+        emit("auto_exit_cancelled", reason="Roblox is not focused or its window changed")
+        return
+    try:
+        position = tuple(int(value) for value in exit_position)
+        if len(position) != 2:
+            raise ValueError("Expected X and Y")
+    except (TypeError, ValueError, OverflowError):
+        emit("auto_exit_cancelled", reason="Invalid window-close location")
+        return
+    if window_at(position) != current:
+        emit("auto_exit_cancelled", reason="Selected close location is obscured or outside the Roblox window")
+        return
+    mouse.click(*position, _pause=False)
+    emit("auto_exit_clicked", position=position)
 
-    for index, key in enumerate(("esc", "l", "enter")):
-        if not allowed():
-            return
-        mouse.press(key, _pause=False)
-        emit("auto_exit_key", key=key)
-        if index < 2:
-            until = clock() + 0.4
-            while clock() < until:
-                if not allowed():
-                    return
-                sleep(min(0.05, max(0, until - clock())))
-    emit("auto_exit_sent")
 
-
-def notify_rare(emit):
+def notify_rare(emit, exit_position=None):
     import pyautogui
-    run_alert(pyautogui, roblox_foreground, emit)
+    run_alert(pyautogui, roblox_foreground, emit, exit_position=exit_position)
