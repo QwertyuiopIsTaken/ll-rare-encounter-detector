@@ -15,7 +15,7 @@ import numpy as np
 from audio_utils import resample_audio, save_audio
 from features import rms
 from inference import ShimmerDetector
-from run_automation import select_click_position, validate_interval, validate_backup_delay, CursorMotion
+from run_automation import select_click_position, validate_interval, validate_backup_delay
 from encounters import EncounterOnset, EncounterPolicy, parse_names, EncounterJournal
 from name_vision import make_engine, vision_worker
 
@@ -111,7 +111,6 @@ def main():
     latch = DetectionLatch(detector.threshold, args.hits, args.min_rms)
     journal = EncounterJournal(args.stop_file.parent / "encounters.jsonl")
     policy = None
-    motion = CursorMotion()
     settings = json.loads(args.settings.read_text(encoding="utf-8")) if args.settings else {}
     try:
         backup_delay = validate_backup_delay(args.backup_delay if args.backup_delay is not None else settings.get("backup_delay", 8.0))
@@ -223,7 +222,6 @@ def main():
                     if encounter_id is not None:
                         if previous_backup is not None:
                             print(json.dumps(journal.record("backup_cancelled", reason="Replacement encounter accepted", replacement_id=encounter_id)), flush=True)
-                        motion.reset()
                         print(json.dumps(journal.begin(encounter_id) | {"delay": args.run_delay, "scan_delay": args.run_delay - 1}), flush=True)
                         if screen_checks:
                             requests.put_nowait((encounter_id, policy.pending["onset"], policy.pending["due"]))
@@ -250,16 +248,14 @@ def main():
                         policy.verify(encounter_id, outcome, observed)
                         print(json.dumps(journal.name_read(outcome, name, **details) | {"outcome": outcome}), flush=True)
                 safe = fresh and score < detector.threshold and latch.consecutive == 0
-                cursor_ready = motion.tick(ag, click_position, policy.next_due, time.monotonic()) if safe else False
-                action = policy.decide(time.monotonic(), safe, score >= detector.threshold, cursor_ready)
+                action = policy.decide(time.monotonic(), safe, score >= detector.threshold)
                 if action == "pause":
                     stop_event("paused", "Click skipped: shimmer suspicion, audio backlog, or overdue deadline")
                     return
                 if action in ("click", "backup_click"):
-                    ag.click(_pause=False)
+                    ag.click(*click_position, _pause=False)
                     backup = action == "backup_click"
                     policy.clicked(time.monotonic(), backup=backup)
-                    motion.reset()
                     print(json.dumps(journal.record("run_clicked", position=click_position, click_number=2 if backup else 1)), flush=True)
                     if not backup:
                         print(json.dumps(journal.record("backup_scheduled", delay=policy.backup_delay)), flush=True)

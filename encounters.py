@@ -103,7 +103,7 @@ class EncounterPolicy:
             if outcome in ("legendary", "corrupted"):
                 self.pending["suspected"] = True
 
-    def decide(self, now, audio_safe, suspicious=False, cursor_ready=True):
+    def decide(self, now, audio_safe, suspicious=False):
         if suspicious:
             self.cancel_backup()
         if not self.pending:
@@ -111,8 +111,6 @@ class EncounterPolicy:
                 if now > self.backup_due + 0.35 or not audio_safe:
                     self.cancel_backup()
                     return "pause"
-                if not cursor_ready:
-                    return "wait"
                 self.cancel_backup()
                 return "backup_click"
             return "wait"
@@ -123,8 +121,6 @@ class EncounterPolicy:
         if (now > event["due"] + 0.35 or not audio_safe
                 or event["suspected"]):
             return "pause"
-        if not cursor_ready:
-            return "wait"
         self.pending = None
         self.rearm_after = now + 1.0
         return "click"

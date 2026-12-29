@@ -77,14 +77,12 @@ class EncounterTests(unittest.TestCase):
         policy.clicked(10)
         self.assertEqual(policy.decide(15.5, True), "pause")
 
-    def test_cursor_must_be_ready_before_either_click(self):
+    def test_first_and_backup_are_ready_at_due_time_without_cursor_wait(self):
         policy = EncounterPolicy(4, backup_delay=5)
         policy.begin(10)
-        self.assertEqual(policy.decide(14, True, cursor_ready=False), "wait")
-        self.assertEqual(policy.decide(14.2, True), "click")
-        policy.clicked(14.2)
-        self.assertEqual(policy.decide(19.2, True, cursor_ready=False), "wait")
-        self.assertEqual(policy.decide(19.3, True), "backup_click")
+        self.assertEqual(policy.decide(14, True), "click")
+        policy.clicked(14)
+        self.assertEqual(policy.decide(19, True), "backup_click")
 
     def test_delay_and_automatic_scan_time(self):
         self.assertEqual(scan_delay(4), 3)
