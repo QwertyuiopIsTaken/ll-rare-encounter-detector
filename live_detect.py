@@ -173,7 +173,7 @@ def main():
         if kind in ("legendary", "corrupted"):
             stopped.set()
             notify_rare(lambda event, **fields: print(json.dumps(journal.record(event, **fields)), flush=True),
-                        exit_position=settings.get("exit_position"))
+                        exit_positions=settings.get("exit_positions"))
     if args.auto_run:
         print("Auto Run enabled. Ctrl+C or move mouse to a screen corner to stop.", flush=True)
     try:
@@ -216,7 +216,7 @@ def main():
                 save_audio(args.event_audio, wave, detector.config.sample_rate)
                 stopped.set()
                 notify_rare(lambda event, **fields: print(json.dumps(journal.record(event, **fields)), flush=True),
-                        exit_position=settings.get("exit_position"))
+                        exit_positions=settings.get("exit_positions"))
                 return
             if args.auto_run:
                 now = time.monotonic()

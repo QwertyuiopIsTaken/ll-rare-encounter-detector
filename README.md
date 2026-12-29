@@ -144,17 +144,23 @@ python live_detect.py --auto-run --settings runtime/automation.json --click-posi
 
 CLI coordinates and first-click delay come from the arguments. `--backup-delay` overrides the saved backup delay; otherwise its saved value or the 8-second default is used. The settings supply the name region, stop-list text, name-check toggle and noise threshold. The purple-header toggle is independent of name reading. Without a settings file, automation is audio-only; without `--auto-run`, the CLI only monitors audio. Ctrl+C stops the CLI and PyAutoGUI's corner fail-safe remains enabled. In-game OCR accuracy and transition timing require manual testing.
 
-## Rare-animal alarm and unattended window close
+## Rare-animal alarm and three-click leave sequence
 
-Use **Select window close button** in the GUI, then click the Roblox window's **X/close button** in the overlay. This stores its screen coordinates; the selection click is intercepted and does not close the game. Use windowed mode so the X button is visible, and keep the Roblox window in the same position and size. **Disable auto-exit** clears the saved target. Without an exit location, notifications are alarm-only. The location is saved as `exit_position` in `runtime/automation.json`, separately from the Run-button position.
+The GUI has three separate location selectors under **Automatic leave**:
 
-A shimmer, protected-name match or purple-header detection stops automation and starts a five-second beep alarm. It then waits ten more seconds. If the user has not moved the mouse during either phase, the program **clicks the selected window-close location once**. The main program no longer sends Esc, L or Enter. Operational pauses and OCR/capture errors do not trigger automatic closing.
+1. **Select Menu**: choose the Roblox menu button.
+2. Open that menu manually, then use **Select Leave** to choose its Leave button.
+3. Click Leave manually to display its confirmation, then use **Select Confirm** to choose the confirmation button. The overlay selection does not activate that button. Dismiss the confirmation after setup and return to the game before starting automation.
 
-Moving the mouse during either phase permanently cancels automatic closing for that alert, even if the mouse returns to its starting position. The alarm still finishes its five seconds. Movement is polled about every 50 milliseconds. At click time, Roblox Player must be focused and the selected point must belong to that window. A moved or obscured target, another focused app, invalid/missing coordinates, or alarm playback failure cancels the click. A browser's Roblox page is not treated as Roblox Player. System volume and mute settings are not changed.
+Each selection is intercepted by the overlay. You may open/close the menus manually between selections. Keep the Roblox window in the same position and size. All three points are required when auto-exit is configured; partial setup blocks Start with a clear message. **Disable auto-exit / clear locations** clears all three points for alarm-only notifications. Settings are saved as `exit_positions` with `menu`, `leave`, and `confirm` entries in `runtime/automation.json`. The previous single window-close coordinate is ignored and is never reused for this sequence.
 
-The GUI displays alert/cancellation/close status and remains responsive. Stop or closing the GUI terminates the waiting detector process. The saved stop flag remains and prevents automatic rearming. Logs include `rare_alert`, `auto_exit_cancelled`, and `auto_exit_clicked`. The final event means the click was sent, not that closure was visually verified. The standalone `test_roblox_exit.py` remains a keyboard diagnostic only and is not used by the main program.
+A shimmer, protected-name match or purple-header detection stops automation and starts a five-second beep alarm. It then waits ten more seconds. If the user has not moved the mouse, it clicks **Menu**, waits **one second**, clicks **Leave**, waits **one second**, then clicks **Confirm**. There is no window-close click or keyboard exit sequence in the main program. Operational pauses and OCR/capture errors do not trigger automatic leaving.
 
-No additional packages are required. Countdown timing, mouse cancellation, target protection and coordinate clicking are covered by simulated tests. Actual window closure needs a manual in-game test; no real close-button clicks were issued during implementation.
+Mouse movement during the alarm, countdown or pauses between clicks cancels the remaining sequence. Automatic cursor movement to a selected point is expected and does not count as user acknowledgement. The alarm still finishes its five seconds. Mouse movement is polled about every 50 milliseconds. Before each click, Roblox Player must be focused and the selected point must belong to that same window; lost focus or an obscured/out-of-window target cancels the rest. A browser Roblox page is not treated as Roblox Player. Failed alarm playback cancels auto-exit. System volume and mute settings are not changed.
+
+The GUI displays each step and stays responsive. Stop or closing the GUI terminates the waiting detector process. The saved stop flag remains and prevents automatic rearming. Logs include `rare_alert`, `auto_exit_cancelled`, `auto_exit_clicked` (with `step`), and `auto_exit_complete`. Completion means the three clicks were sent; leaving the game is not visually verified. The standalone keyboard test remains a diagnostic only and is not used by the main program.
+
+No extra packages are required. Tests simulate click order, menu waits, user versus automatic mouse movement, focus/target checks, incomplete setup and cancellation. The actual Roblox menu sequence requires an in-game test; no real leave clicks were issued during implementation.
 
 ## Checks
 
