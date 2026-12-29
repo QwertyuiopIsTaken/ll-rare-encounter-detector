@@ -6,6 +6,7 @@ import json
 
 from encounters import classify_name
 from header_color import purple_header_stats
+from ocr_preprocess import crop_diagnosis, prepare_lettering
 
 
 def save_unknown_crop(image, directory, encounter_id, attempt, region, text, confidence):
@@ -18,7 +19,7 @@ def save_unknown_crop(image, directory, encounter_id, attempt, region, text, con
     Image.fromarray(image[:, :, ::-1].copy()).save(path)
     metadata = {"id": encounter_id, "attempt": attempt + 1, "time_unix": time.time(),
                 "region": region, "ocr_text": text, "confidence": float(confidence),
-                "reason": "No usable OCR name", "crop_path": str(path.resolve())}
+                **crop_diagnosis(image), "crop_path": str(path.resolve())}
     sidecar = path.with_suffix(".json")
     sidecar.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
     return {"crop_path": str(path.resolve()), "diagnostic_path": str(sidecar.resolve())}
@@ -34,13 +35,24 @@ def read_name(engine, image):
     # The user already selected a single line. Bypass full-page text detection
     # and angle classification, which otherwise dominate the per-encounter cost.
     result, _ = engine(image, use_det=False, use_cls=False)
-    if not result:
-        return "", 0.0
-    # The selection should contain the name only. Reject multiple lines rather
-    # than treating random menu text as an ordinary animal name.
-    if len(result) != 1:
-        return "", 0.0
-    return result[0][0], float(result[0][1])
+    def candidate(result):
+        if not result or len(result) != 1:
+            return "", 0.0
+        text, confidence = result[0][0].strip(), float(result[0][1])
+        return (text, confidence) if text else ("", 0.0)
+
+    text, confidence = candidate(result)
+    if text and confidence >= 0.95:
+        return text, confidence
+    # One bounded extra recognition pass for small/low-contrast name lettering.
+    # Empty scenery has no lettering mask, so it is never enlarged into a guess.
+    fallback = prepare_lettering(image)
+    if fallback is not None:
+        fallback_result, _ = engine(fallback, use_det=False, use_cls=False)
+        fallback_text, fallback_confidence = candidate(fallback_result)
+        if fallback_text and fallback_confidence > confidence + 0.03:
+            return fallback_text, fallback_confidence
+    return text, confidence
 
 
 def vision_loop(region, protected, requests, results, stopped, engine,
@@ -70,6 +82,7 @@ def vision_loop(region, protected, requests, results, stopped, engine,
                 outcome, name = classify_name(text, confidence, protected)
                 details = {"confidence": float(confidence)}
                 if diagnostics_dir is not None and (outcome == "unreadable" or name.casefold() == "unknown"):
+                    details.update(crop_diagnosis(image))
                     try:
                         details.update(save_unknown_crop(image, diagnostics_dir, encounter_id, attempt, region, text, confidence))
                     except OSError as exc:
