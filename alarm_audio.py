@@ -76,7 +76,7 @@ def audio_chunks(settings, source=None, sample_rate=44100):
         position += frames
 
 
-def start_alarm(settings):
+def start_alarm(settings, stop=None, done=None):
     # Reopening a deleted/unreadable custom file is a playback failure, so the
     # countdown can cancel closing instead of crashing the notification path.
     settings.validate(check_file=False)
@@ -107,16 +107,27 @@ def start_alarm(settings):
             started, submitted = time.monotonic(), 0
             with speaker.player(samplerate=rate, blocksize=max(1, rate // 10)) as player:
                 for block in audio_chunks(settings, source, rate):
+                    if stop is not None and stop.is_set():
+                        break
                     player.play(block)
                     submitted += len(block)
-                    time.sleep(max(0, started + submitted / rate - time.monotonic()))
+                    delay = max(0, started + submitted / rate - time.monotonic())
+                    if stop is not None:
+                        if stop.wait(delay):
+                            break
+                    else:
+                        time.sleep(delay)
         except Exception:
             failed.set()
         finally:
-            if source is not None:
-                source.close()
-            if com is not None:
-                com.CoUninitialize()
+            try:
+                if source is not None:
+                    source.close()
+                if com is not None:
+                    com.CoUninitialize()
+            finally:
+                if done is not None:
+                    done.set()
 
     threading.Thread(target=play, daemon=True).start()
     return failed

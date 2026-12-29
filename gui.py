@@ -14,7 +14,7 @@ from tkinter import filedialog, messagebox, ttk
 from tkinter.scrolledtext import ScrolledText
 
 from click_position import select_click_position, select_name_region
-from alarm_audio import AlarmSettings
+from alarm_audio import AlarmSettings, start_alarm
 from detection_options import DetectionOptions
 from encounter_history import EncounterHistory
 from encounters import parse_names, EncounterOnset
@@ -49,6 +49,8 @@ class AutomationGUI:
         self.alarm_volume = tk.StringVar(value="100")
         self.alarm_audio = tk.StringVar(value="")
         self.alarm_audio_label = tk.StringVar(value="Default beep")
+        self.preview_stop = None
+        self.preview_status = tk.StringVar(value="")
         self.verify_names = tk.BooleanVar(value=False)
         self.detect_shimmer = tk.BooleanVar(value=True)
         self.detect_corrupted = tk.BooleanVar(value=False)
@@ -152,8 +154,8 @@ class AutomationGUI:
             column.grid(row=0, column=col, sticky="nsew", padx=(0, 10) if col == 0 else (10, 0))
             columns.append(column)
         def card(column, title):
-            frame = ttk.LabelFrame(column, text=title, padding=10)
-            frame.pack(fill="x", pady=(0, 10))
+            frame = ttk.LabelFrame(column, text=title, padding=8)
+            frame.pack(fill="x", pady=(0, 6))
             return frame
         for title, var, lower, upper, note in (
             ("Delay after encounter (seconds)", self.interval, 4, 20, "Scan starts 0.5 seconds before each click."),
@@ -180,10 +182,47 @@ class AutomationGUI:
         ttk.Label(frame, text="0 is silent; 100 is full alarm volume. Windows volume stays unchanged.", wraplength=280).pack(anchor="w", pady=(6, 0))
         frame = card(columns[1], "Alarm audio")
         ttk.Label(frame, textvariable=self.alarm_audio_label, wraplength=280).pack(anchor="w")
-        for label, action in (("Choose audio file…", self.choose_alarm_audio), ("Use default beep", self.reset_alarm_audio)):
-            button = ttk.Button(frame, text=label, command=action)
-            button.pack(anchor="w", pady=(6, 0))
+        row = ttk.Frame(frame)
+        row.pack(fill="x", pady=(6, 0))
+        for label, action in (("Choose file…", self.choose_alarm_audio), ("Default beep", self.reset_alarm_audio)):
+            button = ttk.Button(row, text=label, command=action)
+            button.pack(side="left", padx=(0, 6))
             self.controls.append(button)
+        self.test_alarm_button = ttk.Button(frame, text="Test alarm", command=self.test_alarm)
+        self.test_alarm_button.pack(anchor="w", pady=(6, 0))
+        self.controls.append(self.test_alarm_button)
+        ttk.Label(frame, textvariable=self.preview_status, wraplength=280).pack(anchor="w")
+
+    def test_alarm(self):
+        if self.preview_stop is not None:
+            self.preview_stop.set()
+            self.test_alarm_button.configure(state="disabled")
+            return
+        if self.process is not None:
+            return
+        try:
+            config = AlarmSettings.from_settings(self.settings())
+            config.validate()
+            stop, done = threading.Event(), threading.Event()
+            failed = start_alarm(config, stop=stop, done=done)
+        except (ValueError, OSError) as exc:
+            messagebox.showerror("Test alarm", str(exc), parent=self.window)
+            return
+        self.preview_stop = stop
+        self.test_alarm_button.configure(text="Stop preview")
+        self.start_button.configure(state="disabled")
+        self.preview_status.set("Preview only — no window close.")
+        self.window.after(100, lambda: self.poll_alarm_preview(stop, done, failed))
+
+    def poll_alarm_preview(self, stop, done, failed):
+        if not done.is_set():
+            self.window.after(100, lambda: self.poll_alarm_preview(stop, done, failed))
+            return
+        self.preview_stop = None
+        self.test_alarm_button.configure(text="Test alarm", state="normal")
+        self.start_button.configure(state="normal")
+        self.preview_status.set("Playback failed. Check audio/output." if failed.is_set()
+                                else "Preview stopped." if stop.is_set() else "Preview finished.")
 
     def choose_alarm_audio(self):
         path = filedialog.askopenfilename(parent=self.window, title="Select alarm audio",
@@ -361,6 +400,7 @@ The first successful flee cannot be undone by a later backup scan. Verify crop s
 
     def start(self):
         if self.process is not None: return
+        if getattr(self, "preview_stop", None) is not None: return
         if getattr(self, "selecting", False): return
         try:
             interval = validate_interval(self.interval.get())
@@ -486,6 +526,8 @@ The first successful flee cannot be undone by a later backup scan. Verify crop s
         self.window.after(100, self.poll)
 
     def close(self):
+        if self.preview_stop is not None:
+            self.preview_stop.set()
         try: self.save_settings()
         except OSError: pass
         self.closing = True

@@ -1,4 +1,5 @@
 import tempfile
+import threading
 from pathlib import Path
 import unittest
 from types import SimpleNamespace
@@ -77,7 +78,24 @@ class AlarmAudioTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, \
                 patch('ctypes.WinDLL', return_value=com), patch('alarm_audio.threading.Thread') as thread, \
                 patch.dict('sys.modules', {'soundcard': SimpleNamespace()}):
-            failed = start_alarm(AlarmSettings(audio_path=str(Path(directory) / 'deleted.wav')))
+            done = threading.Event()
+            failed = start_alarm(AlarmSettings(audio_path=str(Path(directory) / 'deleted.wav')), done=done)
             thread.call_args.kwargs['target']()
         self.assertTrue(failed.is_set())
+        self.assertTrue(done.is_set())
         com.CoUninitialize.assert_called_once()
+
+    def test_preview_can_stop_without_playing_or_reporting_failure(self):
+        speaker, player, com = Mock(), Mock(), Mock()
+        speaker.player.return_value.__enter__ = Mock(return_value=player)
+        speaker.player.return_value.__exit__ = Mock(return_value=False)
+        com.CoInitializeEx.return_value = 0
+        stop, done = threading.Event(), threading.Event()
+        stop.set()
+        with patch.dict('sys.modules', {'soundcard': SimpleNamespace(default_speaker=lambda: speaker)}), \
+                patch('ctypes.WinDLL', return_value=com), patch('alarm_audio.threading.Thread') as thread:
+            failed = start_alarm(AlarmSettings(), stop=stop, done=done)
+            thread.call_args.kwargs['target']()
+        player.play.assert_not_called()
+        self.assertTrue(done.is_set())
+        self.assertFalse(failed.is_set())
