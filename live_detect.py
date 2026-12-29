@@ -19,6 +19,7 @@ from run_automation import select_click_position, validate_interval, validate_ba
 from encounters import EncounterOnset, EncounterPolicy, parse_names, EncounterJournal, ClickScanGate
 from name_vision import make_engine, vision_worker
 from rare_alert import notify_rare
+from alarm_audio import AlarmSettings
 
 
 class DetectionLatch:
@@ -97,6 +98,11 @@ def main():
     if args.capture_rate <= 0 or args.hop <= 0 or args.hits < 1 or args.min_rms < 0:
         parser.error("capture-rate, hop and hits must be positive; min-rms nonnegative")
     settings = json.loads(args.settings.read_text(encoding="utf-8")) if args.settings else {}
+    try:
+        alarm_settings = AlarmSettings.from_settings(settings)
+        alarm_settings.validate()
+    except (ValueError, OSError) as exc:
+        parser.error(str(exc))
     options = DetectionOptions.from_settings(settings)
     protected = parse_names(settings.get("stop_names", "")) if options.names else {}
     if args.auto_run:
@@ -177,7 +183,7 @@ def main():
         if kind in ("legendary", "corrupted"):
             stopped.set()
             notify_rare(lambda event, **fields: print(json.dumps(journal.record(event, **fields)), flush=True),
-                        exit_position=settings.get("exit_position"))
+                        exit_position=settings.get("exit_position"), alarm_settings=alarm_settings)
     if args.auto_run:
         print("Auto Run enabled. Ctrl+C or move mouse to a screen corner to stop.", flush=True)
     try:
@@ -218,7 +224,7 @@ def main():
                 save_audio(args.event_audio, wave, audio_config.sample_rate)
                 stopped.set()
                 notify_rare(lambda event, **fields: print(json.dumps(journal.record(event, **fields)), flush=True),
-                        exit_position=settings.get("exit_position"))
+                        exit_position=settings.get("exit_position"), alarm_settings=alarm_settings)
                 return
             if args.auto_run:
                 now = time.monotonic()

@@ -10,10 +10,11 @@ import sys
 import threading
 import time
 import tkinter as tk
-from tkinter import messagebox, ttk
+from tkinter import filedialog, messagebox, ttk
 from tkinter.scrolledtext import ScrolledText
 
 from click_position import select_click_position, select_name_region
+from alarm_audio import AlarmSettings
 from detection_options import DetectionOptions
 from encounter_history import EncounterHistory
 from encounters import parse_names, EncounterOnset
@@ -43,6 +44,11 @@ class AutomationGUI:
         self.interval = tk.StringVar(value="4.0")
         self.backup_delay = tk.StringVar(value="8.0")
         self.noise_db = tk.StringVar(value="-38")
+        self.alarm_seconds = tk.StringVar(value="5")
+        self.close_delay = tk.StringVar(value="15")
+        self.alarm_volume = tk.StringVar(value="100")
+        self.alarm_audio = tk.StringVar(value="")
+        self.alarm_audio_label = tk.StringVar(value="Default beep")
         self.verify_names = tk.BooleanVar(value=False)
         self.detect_shimmer = tk.BooleanVar(value=True)
         self.detect_corrupted = tk.BooleanVar(value=False)
@@ -101,7 +107,7 @@ class AutomationGUI:
                   font=("Segoe UI", 12)).pack(anchor="w", pady=14)
         timer = self.card("Controls", "Automatic window close")
         ttk.Label(timer, textvariable=self.countdown, font=("Segoe UI", 22, "bold")).pack(anchor="w")
-        ttk.Label(timer, text="A rare find beeps for 5 seconds, then waits 10 more. Move your mouse to cancel closing.",
+        ttk.Label(timer, text="Set alarm duration and total close time in Timers. Move your mouse to cancel closing.",
                   wraplength=700).pack(anchor="w", pady=(8, 0))
         ttk.Label(self.pages["Controls"], textvariable=self.score).pack(anchor="w", pady=8)
         ttk.Label(self.pages["Controls"], textvariable=self.key_status, wraplength=730).pack(anchor="w")
@@ -139,15 +145,61 @@ class AutomationGUI:
         self.controls.append(self.names_box)
 
     def build_timers(self):
+        columns = []
+        for col in range(2):
+            self.pages["Timers"].columnconfigure(col, weight=1, uniform="timers")
+            column = ttk.Frame(self.pages["Timers"])
+            column.grid(row=0, column=col, sticky="nsew", padx=(0, 10) if col == 0 else (10, 0))
+            columns.append(column)
+        def card(column, title):
+            frame = ttk.LabelFrame(column, text=title, padding=10)
+            frame.pack(fill="x", pady=(0, 10))
+            return frame
         for title, var, lower, upper, note in (
             ("Delay after encounter (seconds)", self.interval, 4, 20, "Scan starts 0.5 seconds before each click."),
             ("Backup click delay (seconds)", self.backup_delay, 1, 60, "One retry after the first click, unless a replacement encounter is accepted."),
             ("Encounter sound threshold (dBFS)", self.noise_db, -80, -5, "More negative is more sensitive. Any loud speaker sound can trigger an encounter.")):
-            frame = self.card("Timers", title)
+            frame = card(columns[0], title)
             box = ttk.Spinbox(frame, from_=lower, to=upper, increment=.5 if lower > 0 else 1, textvariable=var, width=12)
             box.pack(anchor="w")
-            ttk.Label(frame, text=note, wraplength=700).pack(anchor="w", pady=(8, 0))
+            ttk.Label(frame, text=note, wraplength=280).pack(anchor="w", pady=(8, 0))
             self.controls.append(box)
+        frame = card(columns[1], "Rare alert timing (seconds)")
+        for label, var in (("Alarm plays for", self.alarm_seconds), ("Close after detection", self.close_delay)):
+            row = ttk.Frame(frame)
+            row.pack(fill="x", pady=3)
+            ttk.Label(row, text=label).pack(side="left")
+            box = ttk.Spinbox(row, from_=5, to=3600, increment=1, textvariable=var, width=8)
+            box.pack(side="right")
+            self.controls.append(box)
+        ttk.Label(frame, text="Both minimum 5 seconds. Close time includes the alarm and must be at least as long.", wraplength=280).pack(anchor="w", pady=(6, 0))
+        frame = card(columns[1], "Alarm volume (%)")
+        volume = ttk.Spinbox(frame, from_=0, to=100, increment=5, textvariable=self.alarm_volume, width=8)
+        volume.pack(anchor="w")
+        self.controls.append(volume)
+        ttk.Label(frame, text="0 is silent; 100 is full alarm volume. Windows volume stays unchanged.", wraplength=280).pack(anchor="w", pady=(6, 0))
+        frame = card(columns[1], "Alarm audio")
+        ttk.Label(frame, textvariable=self.alarm_audio_label, wraplength=280).pack(anchor="w")
+        for label, action in (("Choose audio file…", self.choose_alarm_audio), ("Use default beep", self.reset_alarm_audio)):
+            button = ttk.Button(frame, text=label, command=action)
+            button.pack(anchor="w", pady=(6, 0))
+            self.controls.append(button)
+
+    def choose_alarm_audio(self):
+        path = filedialog.askopenfilename(parent=self.window, title="Select alarm audio",
+            filetypes=[("Audio files", "*.wav *.mp3 *.ogg *.flac *.aiff *.aif"), ("All files", "*.*")])
+        if path:
+            try:
+                AlarmSettings(audio_path=path).validate()
+            except ValueError as exc:
+                messagebox.showerror("Alarm audio", str(exc), parent=self.window)
+                return
+            self.alarm_audio.set(path)
+            self.alarm_audio_label.set(Path(path).name)
+
+    def reset_alarm_audio(self):
+        self.alarm_audio.set("")
+        self.alarm_audio_label.set("Default beep")
 
     def build_keys(self):
         frame = self.card("Keybinds", "Global keyboard shortcuts")
@@ -194,7 +246,7 @@ An encounter sound schedules a first click. Each first/backup click gets a fresh
 The backup is one extra click, not a repeating loop. A sound rejected during cooldown preserves the backup. A replacement encounter gets a new timer.
 
 RARE ALERT
-A detected target stops automation, beeps for 5 seconds and waits 10 more before clicking the selected Roblox X. The Controls countdown starts at 15 seconds. Move the mouse or press Stop to cancel closing. Without an X location the alarm is notification-only.
+A detected target stops automation and plays the alarm before clicking the selected Roblox X. Timers controls alarm duration, volume, optional audio file and total time before closing. Defaults are a 5-second alarm and closing 15 seconds after detection. Both times must be at least 5 seconds; alarm duration cannot exceed total close time. Short audio files repeat; longer files stop at the alarm duration. Move the mouse or press Stop to cancel closing. Without an X location the alarm is notification-only.
 
 RESTART AND HISTORY
 Press Start again once the previous process has finished. No stop-flag deletion is required; old STOP.json files are ignored. History shows encounter times, names and outcomes. Clear History does not remove diagnostic logs.
@@ -255,6 +307,8 @@ The first successful flee cannot be undone by a later backup scan. Verify crop s
     def settings(self):
         return {"position": self.position, "exit_position": self.exit_position, "name_region": self.region,
                 "delay": self.interval.get(), "backup_delay": self.backup_delay.get(), "noise_db": self.noise_db.get(),
+                "alarm_seconds": self.alarm_seconds.get(), "close_delay": self.close_delay.get(),
+                "alarm_volume": self.alarm_volume.get(), "alarm_audio": self.alarm_audio.get(),
                 "target_names": self.verify_names.get(), "detect_shimmer": self.detect_shimmer.get(),
                 "detect_corrupted": self.detect_corrupted.get(), "stop_names": self.names_box.get("1.0", "end").strip(),
                 "start_key": self.start_key.get(), "stop_key": self.stop_key.get()}
@@ -272,6 +326,11 @@ The first successful flee cannot be undone by a later backup scan. Verify crop s
             self.interval.set(str(max(4, min(20, float(data.get("delay", 4))))))
             self.backup_delay.set(data.get("backup_delay", "8"))
             self.noise_db.set(data.get("noise_db", "-38"))
+            self.alarm_seconds.set(data.get("alarm_seconds", "5"))
+            self.close_delay.set(data.get("close_delay", "15"))
+            self.alarm_volume.set(data.get("alarm_volume", "100"))
+            self.alarm_audio.set(data.get("alarm_audio") or "")
+            self.alarm_audio_label.set(Path(self.alarm_audio.get()).name if self.alarm_audio.get() else "Default beep")
             options = DetectionOptions.from_settings(data)
             self.verify_names.set(options.names)
             self.detect_shimmer.set(options.shimmer)
@@ -306,6 +365,7 @@ The first successful flee cannot be undone by a later backup scan. Verify crop s
         try:
             interval = validate_interval(self.interval.get())
             backup = validate_backup_delay(self.backup_delay.get())
+            AlarmSettings.from_settings(self.settings()).validate()
             options = DetectionOptions(self.verify_names.get(), self.detect_shimmer.get(), self.detect_corrupted.get())
             options.validate(parse_names(self.names_box.get("1.0", "end")) if options.names else None)
             EncounterOnset(float(self.noise_db.get()))
@@ -382,8 +442,9 @@ The first successful flee cannot be undone by a later backup scan. Verify crop s
             self.detected = True
             self.status.set(f"{kind.title()}: {event.get('name', '')} {event.get('reason', '')}".strip())
         if kind == "rare_alert":
-            self.exit_deadline = event.get("close_at_unix", time.time() + 15) if event.get("auto_close_enabled", True) else None
-            self.countdown.set("15 seconds" if self.exit_deadline else "Alarm only — close location not selected")
+            seconds = event.get("exit_after_seconds", 15)
+            self.exit_deadline = event.get("close_at_unix", time.time() + seconds) if event.get("auto_close_enabled", True) else None
+            self.countdown.set(f"{seconds:g} seconds" if self.exit_deadline else "Alarm only — close location not selected")
             self.status.set("Target found. Move the mouse to cancel automatic closing.")
         if kind == "auto_exit_cancelled":
             self.exit_deadline = None

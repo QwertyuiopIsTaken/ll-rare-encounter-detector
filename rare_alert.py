@@ -1,10 +1,10 @@
-"""Five-second audible alert, followed by a cancellable ten-second exit wait."""
+"""Configurable audible alert and cancellable window-close countdown."""
 import ctypes
 from ctypes import wintypes
 import os
 from pathlib import Path
-import threading
 import time
+from alarm_audio import AlarmSettings, start_alarm
 
 
 def roblox_foreground():
@@ -45,30 +45,16 @@ def root_window_at(position):
     return user32.GetAncestor(window, 2) if window else None
 
 
-def start_alarm():
-    failed = threading.Event()
-    def beep():
-        try:
-            import winsound
-            end = time.monotonic() + 5
-            while time.monotonic() < end:
-                duration = min(150, max(1, int((end - time.monotonic()) * 1000)))
-                winsound.Beep(1000, duration)
-                time.sleep(min(0.1, max(0, end - time.monotonic())))
-        except Exception:
-            failed.set()
-    threading.Thread(target=beep, daemon=True).start()
-    return failed
-
-
-def run_alert(mouse, foreground, emit, alarm=start_alarm, clock=time.monotonic, sleep=time.sleep,
-              exit_position=None, window_at=root_window_at):
+def run_alert(mouse, foreground, emit, alarm=None, clock=time.monotonic, sleep=time.sleep,
+              exit_position=None, window_at=root_window_at, alarm_settings=None):
     """Mouse movement during either phase permanently cancels the exit sequence."""
     origin, target = tuple(mouse.position()), foreground()
+    config = alarm_settings or AlarmSettings()
+    config.validate(check_file=False)
     started = clock()
-    alarm_failed = alarm()
-    emit("rare_alert", beep_seconds=5, exit_after_seconds=15,
-         close_at_unix=time.time() + 15, auto_close_enabled=exit_position is not None)
+    alarm_failed = alarm() if alarm is not None else start_alarm(config)
+    emit("rare_alert", beep_seconds=config.alarm_seconds, exit_after_seconds=config.close_seconds,
+         close_at_unix=time.time() + config.close_seconds, auto_close_enabled=exit_position is not None)
     cancelled = None
 
     def cancellation():
@@ -78,14 +64,14 @@ def run_alert(mouse, foreground, emit, alarm=start_alarm, clock=time.monotonic, 
             return "Alarm playback failed"
         return None
 
-    while clock() < started + 15:
+    while clock() < started + config.close_seconds:
         reason = cancellation()
         if reason and cancelled is None:
             cancelled = reason
             emit("auto_exit_cancelled", reason=reason)
-        if cancelled and clock() >= started + 5:
+        if cancelled and clock() >= started + config.alarm_seconds:
             return
-        sleep(min(0.05, max(0, started + 15 - clock())))
+        sleep(min(0.05, max(0, started + config.close_seconds - clock())))
     if cancelled:
         return
 
@@ -114,6 +100,6 @@ def run_alert(mouse, foreground, emit, alarm=start_alarm, clock=time.monotonic, 
     emit("auto_exit_clicked", position=position)
 
 
-def notify_rare(emit, exit_position=None):
+def notify_rare(emit, exit_position=None, alarm_settings=None):
     import pyautogui
-    run_alert(pyautogui, roblox_foreground, emit, exit_position=exit_position)
+    run_alert(pyautogui, roblox_foreground, emit, exit_position=exit_position, alarm_settings=alarm_settings)

@@ -1,11 +1,12 @@
 import threading
 import unittest
 from rare_alert import run_alert
+from alarm_audio import AlarmSettings
 
 
 class RareAlertTests(unittest.TestCase):
     def simulate(self, movement=None, foreground=None, alarm_error=False,
-                 exit_position=(1900, 10), point_window=42):
+                 exit_position=(1900, 10), point_window=42, settings=None):
         now, clicks, events = [0.0], [], []
         class Mouse:
             def position(self):
@@ -18,7 +19,7 @@ class RareAlertTests(unittest.TestCase):
         run_alert(Mouse(), lambda: foreground(now[0]) if foreground else 42, emit,
                   alarm=lambda: failure, clock=lambda: now[0],
                   sleep=lambda seconds: now.__setitem__(0, now[0] + seconds),
-                  exit_position=exit_position, window_at=lambda _: point_window)
+                  exit_position=exit_position, window_at=lambda _: point_window, alarm_settings=settings)
         return clicks, events, now[0]
 
     def test_close_click_after_five_second_alarm_and_ten_more_seconds(self):
@@ -27,6 +28,22 @@ class RareAlertTests(unittest.TestCase):
         self.assertEqual(clicks[0][0], (1900, 10))
         self.assertAlmostEqual(clicks[0][1], 15)
         self.assertEqual(events[-1][0], "auto_exit_clicked")
+
+    def test_custom_alarm_and_total_close_duration(self):
+        clicks, events, _ = self.simulate(settings=AlarmSettings(7, 12, 50))
+        self.assertAlmostEqual(clicks[0][1], 12)
+        self.assertEqual(events[0][1]["beep_seconds"], 7)
+        self.assertEqual(events[0][1]["exit_after_seconds"], 12)
+
+    def test_cancelled_custom_alarm_finishes_its_duration(self):
+        clicks, _, ended = self.simulate(movement=lambda t: t >= 2, settings=AlarmSettings(7, 12))
+        self.assertEqual(clicks, [])
+        self.assertGreaterEqual(ended, 7)
+        self.assertLess(ended, 7.1)
+
+    def test_equal_minimum_durations(self):
+        clicks, _, _ = self.simulate(settings=AlarmSettings(5, 5))
+        self.assertAlmostEqual(clicks[0][1], 5)
 
     def test_movement_during_beeps_cancels_even_if_mouse_returns(self):
         clicks, events, ended = self.simulate(movement=lambda t: 2 <= t < 3)
