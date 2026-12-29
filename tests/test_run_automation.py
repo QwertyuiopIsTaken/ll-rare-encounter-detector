@@ -1,8 +1,14 @@
 import unittest
-from run_automation import validate_interval, CursorMotion
+from run_automation import validate_interval, validate_backup_delay, CursorMotion
 
 
 class IntervalTests(unittest.TestCase):
+    def test_backup_delay_bounds(self):
+        for value in (1, 8, "12.5", 60):
+            self.assertEqual(validate_backup_delay(value), float(value))
+        for value in (0, -1, 60.1, "bad", float("inf"), float("nan")):
+            with self.assertRaises(ValueError):
+                validate_backup_delay(value)
     def test_cursor_moves_in_steps_then_hovers_and_can_cancel_without_input(self):
         class Mouse:
             def __init__(self): self.point, self.moves = (0, 0), []

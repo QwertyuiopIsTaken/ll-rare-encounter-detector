@@ -13,6 +13,13 @@ def validate_interval(value):
     return value
 
 
+def validate_backup_delay(value):
+    value = float(value)
+    if not math.isfinite(value) or not 1 <= value <= 60:
+        raise ValueError("Backup delay must be between 1 and 60 seconds")
+    return value
+
+
 class CursorMotion:
     """Advance a visible cursor glide without sleeping on the audio thread."""
     def __init__(self):

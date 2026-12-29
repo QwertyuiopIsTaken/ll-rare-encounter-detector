@@ -13,8 +13,42 @@ from name_vision import read_name, vision_loop, vision_worker
 
 
 class EncounterTests(unittest.TestCase):
-    def test_backup_is_five_seconds_after_actual_first_click_and_does_not_chain(self):
+    def test_ability_sound_during_post_click_cooldown_preserves_backup(self):
+        policy = EncounterPolicy(4, backup_delay=8)
+        policy.begin(10)
+        self.assertEqual(policy.decide(14, True), "click")
+        policy.clicked(14.1)
+        # Reproduce the reported cancellation 0.18 seconds after clicking.
+        self.assertIsNone(policy.begin(14.28))
+        self.assertEqual(policy.last_rejection, "Post-click cooldown")
+        self.assertAlmostEqual(policy.backup_due, 22.1)
+        self.assertEqual(policy.decide(22.1, True), "backup_click")
+
+    def test_pending_encounter_rejection_does_not_restart_timer(self):
         policy = EncounterPolicy(4)
+        first = policy.begin(10)
+        self.assertIsNone(policy.begin(12))
+        self.assertEqual(policy.last_rejection, "Encounter already pending")
+        self.assertEqual(policy.pending["id"], first)
+        self.assertEqual(policy.next_due, 14)
+
+    def test_accepted_sound_replaces_backup_with_pending_click(self):
+        policy = EncounterPolicy(4, backup_delay=12)
+        policy.begin(10)
+        policy.decide(14, True)
+        policy.clicked(14.1)
+        self.assertEqual(policy.begin(16), 2)
+        self.assertIsNone(policy.backup_due)
+        self.assertEqual(policy.next_due, 20)
+        self.assertEqual(policy.decide(20, True), "click")
+
+    def test_default_backup_preserves_existing_eight_second_setting(self):
+        policy = EncounterPolicy(4)
+        policy.clicked(10)
+        self.assertEqual(policy.next_due, 18)
+
+    def test_backup_is_five_seconds_after_actual_first_click_and_does_not_chain(self):
+        policy = EncounterPolicy(4, backup_delay=5)
         policy.begin(10)
         self.assertEqual(policy.decide(14, True), "click")
         policy.clicked(14.1)
@@ -25,7 +59,7 @@ class EncounterTests(unittest.TestCase):
         self.assertEqual(policy.decide(30, True), "wait")
 
     def test_new_encounter_at_backup_deadline_cancels_backup(self):
-        policy = EncounterPolicy(4)
+        policy = EncounterPolicy(4, backup_delay=5)
         policy.begin(10)
         policy.decide(14, True)
         policy.clicked(14)
@@ -34,7 +68,7 @@ class EncounterTests(unittest.TestCase):
         self.assertEqual(policy.next_due, 23)
 
     def test_suspected_shimmer_or_stale_audio_cannot_dispatch_backup(self):
-        policy = EncounterPolicy(4)
+        policy = EncounterPolicy(4, backup_delay=5)
         policy.clicked(10)
         self.assertEqual(policy.decide(14, False, suspicious=True), "wait")
         self.assertIsNone(policy.backup_due)
@@ -44,7 +78,7 @@ class EncounterTests(unittest.TestCase):
         self.assertEqual(policy.decide(15.5, True), "pause")
 
     def test_cursor_must_be_ready_before_either_click(self):
-        policy = EncounterPolicy(4)
+        policy = EncounterPolicy(4, backup_delay=5)
         policy.begin(10)
         self.assertEqual(policy.decide(14, True, cursor_ready=False), "wait")
         self.assertEqual(policy.decide(14.2, True), "click")
@@ -69,23 +103,23 @@ class EncounterTests(unittest.TestCase):
 
     def test_unlisted_unreadable_and_missing_ocr_do_not_block_click(self):
         for outcome in ("not_listed", "unreadable", None):
-            policy = EncounterPolicy(4)
+            policy = EncounterPolicy(4, backup_delay=5)
             event = policy.begin(10)
             if outcome: policy.verify(event, outcome, 12.9)
             self.assertEqual(policy.decide(14, True), "click")
 
     def test_shimmer_and_late_or_backlogged_audio_still_block(self):
         for now, safe, suspicious in ((14, True, True), (14.5, True, False), (14, False, False)):
-            policy = EncounterPolicy(4)
+            policy = EncounterPolicy(4, backup_delay=5)
             policy.begin(10)
             self.assertEqual(policy.decide(now, safe, suspicious), "pause")
-        policy = EncounterPolicy(4)
+        policy = EncounterPolicy(4, backup_delay=5)
         event = policy.begin(10)
         policy.verify(event, "legendary")
         self.assertEqual(policy.decide(14, True), "pause")
 
     def test_stale_legendary_result_does_not_affect_next_encounter(self):
-        policy = EncounterPolicy(4)
+        policy = EncounterPolicy(4, backup_delay=5)
         policy.begin(10)
         policy.decide(14, True)
         event = policy.begin(15)

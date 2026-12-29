@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import time
 
-from run_automation import validate_interval
+from run_automation import validate_interval, validate_backup_delay
 
 
 def scan_delay(click_delay):
@@ -60,13 +60,15 @@ class EncounterOnset:
 
 
 class EncounterPolicy:
-    def __init__(self, delay=4.0, verify_names=True):
+    def __init__(self, delay=4.0, verify_names=True, backup_delay=8.0):
         self.delay = validate_interval(delay)
+        self.backup_delay = validate_backup_delay(backup_delay)
         self.verify_names = verify_names
         self.pending = None
         self.serial = 0
         self.rearm_after = 0
         self.backup_due = None
+        self.last_rejection = None
 
     @property
     def next_due(self):
@@ -78,12 +80,19 @@ class EncounterPolicy:
         return cancelled
 
     def clicked(self, now, backup=False):
-        self.backup_due = None if backup else now + 5.0
+        self.backup_due = None if backup else now + self.backup_delay
 
     def begin(self, onset):
-        self.cancel_backup()
-        if self.pending is not None or onset < self.rearm_after:
+        self.last_rejection = None
+        if self.pending is not None:
+            self.last_rejection = "Encounter already pending"
             return None
+        if onset < self.rearm_after:
+            self.last_rejection = "Post-click cooldown"
+            return None
+        # Cancel only after accepting the replacement: rejected ability sounds
+        # must never leave us with neither a backup nor a pending encounter.
+        self.cancel_backup()
         self.serial += 1
         self.pending = {"id": self.serial, "onset": onset, "due": onset + self.delay,
                         "suspected": False}
@@ -131,11 +140,11 @@ class EncounterJournal:
         self.current = {"id": encounter_id, "name": "unknown", "name_status": "pending"}
         return self.record("encounter")
 
-    def name_read(self, outcome, name):
+    def name_read(self, outcome, name, **details):
         if name.strip():
             self.current["name"] = name.strip()
         self.current["name_status"] = outcome
-        return self.record("name_checked", ocr_text=name)
+        return self.record("name_checked", ocr_text=name, **details)
 
     def record(self, event, **fields):
         row = {"event": event, "time_unix": time.time(),

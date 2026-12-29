@@ -15,7 +15,7 @@ import numpy as np
 from audio_utils import resample_audio, save_audio
 from features import rms
 from inference import ShimmerDetector
-from run_automation import select_click_position, validate_interval, CursorMotion
+from run_automation import select_click_position, validate_interval, validate_backup_delay, CursorMotion
 from encounters import EncounterOnset, EncounterPolicy, parse_names, EncounterJournal
 from name_vision import make_engine, vision_worker
 
@@ -80,6 +80,7 @@ def main():
     parser.add_argument("--auto-run", action="store_true", help="Click a user-selected position while shimmer is absent")
     parser.add_argument("--click-position", nargs=2, type=int, metavar=("X", "Y"), help="Use coordinates instead of the click-to-select overlay")
     parser.add_argument("--run-delay", type=float, default=4.0, help="Seconds from encounter sound onset to its first click (4 to 20)")
+    parser.add_argument("--backup-delay", type=float, help="Seconds after the first click for one backup (1 to 60; default 8 or saved setting)")
     parser.add_argument("--settings", type=Path, help="GUI automation settings JSON")
     args = parser.parse_args()
     try:
@@ -112,6 +113,10 @@ def main():
     policy = None
     motion = CursorMotion()
     settings = json.loads(args.settings.read_text(encoding="utf-8")) if args.settings else {}
+    try:
+        backup_delay = validate_backup_delay(args.backup_delay if args.backup_delay is not None else settings.get("backup_delay", 8.0))
+    except ValueError as exc:
+        parser.error(str(exc))
     verify_names = settings.get("verify_names", False)
     detect_corrupted = settings.get("detect_corrupted", False)
     screen_checks = verify_names or detect_corrupted
@@ -134,7 +139,7 @@ def main():
             return
         if not ag.onScreen(*position):
             parser.error("Choose a click position on the primary display")
-        policy = EncounterPolicy(args.run_delay, verify_names)
+        policy = EncounterPolicy(args.run_delay, verify_names, backup_delay=backup_delay)
         click_position = tuple(int(x) for x in position)
         print(json.dumps({"event": "click_position_selected", "position": click_position}), flush=True)
     chunks, errors, stopped = queue.Queue(maxsize=25), queue.Queue(), threading.Event()
@@ -152,7 +157,7 @@ def main():
     if args.auto_run and screen_checks:
         vision_thread = threading.Thread(target=vision_worker,
             args=(settings["name_region"], protected, requests, vision_results, stopped, engine,
-                  detect_corrupted, verify_names), daemon=True)
+                  detect_corrupted, verify_names, args.stop_file.parent / "ocr_unknown"), daemon=True)
         vision_thread.start()
 
     def stop_event(kind, reason, name=""):
@@ -213,17 +218,25 @@ def main():
                 fresh = now - captured_at < 0.5 and chunks.empty() and errors.empty() and not stopped.is_set()
                 noise = onset_gate.update(rms(block), captured_at - len(block) / args.capture_rate)
                 if noise:
-                    if policy.cancel_backup():
-                        print(json.dumps(journal.record("backup_cancelled", reason="New encounter sound")), flush=True)
-                    motion.reset()
-                if noise and fresh:
-                    encounter_id = policy.begin(captured_at - len(block) / args.capture_rate)
+                    previous_backup = policy.backup_due
+                    encounter_id = policy.begin(captured_at - len(block) / args.capture_rate) if fresh else None
                     if encounter_id is not None:
+                        if previous_backup is not None:
+                            print(json.dumps(journal.record("backup_cancelled", reason="Replacement encounter accepted", replacement_id=encounter_id)), flush=True)
+                        motion.reset()
                         print(json.dumps(journal.begin(encounter_id) | {"delay": args.run_delay, "scan_delay": args.run_delay - 1}), flush=True)
                         if screen_checks:
                             requests.put_nowait((encounter_id, policy.pending["onset"], policy.pending["due"]))
+                    else:
+                        print(json.dumps(journal.record("sound_ignored",
+                            reason=policy.last_rejection if fresh else "Audio not fresh",
+                            backup_preserved=policy.backup_due is not None,
+                            backup_in_seconds=max(0, policy.backup_due - now) if policy.backup_due is not None else None,
+                            pending_encounter=policy.pending["id"] if policy.pending else None)), flush=True)
                 while not vision_results.empty():
-                    encounter_id, outcome, name, observed = vision_results.get_nowait()
+                    result = vision_results.get_nowait()
+                    encounter_id, outcome, name, observed = result[:4]
+                    details = result[4] if len(result) > 4 else {}
                     if outcome == "error":
                         stop_event("paused", "Name verification error: " + name)
                         return
@@ -235,7 +248,7 @@ def main():
                             stop_event("legendary", "Name matched stop list", name)
                             return
                         policy.verify(encounter_id, outcome, observed)
-                        print(json.dumps(journal.name_read(outcome, name) | {"outcome": outcome}), flush=True)
+                        print(json.dumps(journal.name_read(outcome, name, **details) | {"outcome": outcome}), flush=True)
                 safe = fresh and score < detector.threshold and latch.consecutive == 0
                 cursor_ready = motion.tick(ag, click_position, policy.next_due, time.monotonic()) if safe else False
                 action = policy.decide(time.monotonic(), safe, score >= detector.threshold, cursor_ready)
@@ -249,7 +262,7 @@ def main():
                     motion.reset()
                     print(json.dumps(journal.record("run_clicked", position=click_position, click_number=2 if backup else 1)), flush=True)
                     if not backup:
-                        print(json.dumps(journal.record("backup_scheduled", delay=5)), flush=True)
+                        print(json.dumps(journal.record("backup_scheduled", delay=policy.backup_delay)), flush=True)
     except KeyboardInterrupt:
         print("Monitoring stopped by user.", flush=True)
     finally:

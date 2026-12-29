@@ -1,9 +1,27 @@
 """Offline OCR of a selected name rectangle, requested only for new encounters."""
 import queue
 import time
+from pathlib import Path
+import json
 
 from encounters import classify_name
 from header_color import purple_header_stats
+
+
+def save_unknown_crop(image, directory, encounter_id, attempt, region, text, confidence):
+    """Save the exact unprocessed crop and metadata; never a full-screen capture."""
+    from PIL import Image
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    stem = f"encounter_{encounter_id}_read_{attempt + 1}_{time.time_ns()}"
+    path = directory / (stem + ".png")
+    Image.fromarray(image[:, :, ::-1].copy()).save(path)
+    metadata = {"id": encounter_id, "attempt": attempt + 1, "time_unix": time.time(),
+                "region": region, "ocr_text": text, "confidence": float(confidence),
+                "reason": "No usable OCR name", "crop_path": str(path.resolve())}
+    sidecar = path.with_suffix(".json")
+    sidecar.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
+    return {"crop_path": str(path.resolve()), "diagnostic_path": str(sidecar.resolve())}
 
 
 def make_engine():
@@ -26,7 +44,7 @@ def read_name(engine, image):
 
 
 def vision_loop(region, protected, requests, results, stopped, engine,
-                detect_corrupted=False, read_names=True):
+                detect_corrupted=False, read_names=True, diagnostics_dir=None):
     import mss
     import numpy as np
     with mss.mss() as screen:
@@ -50,7 +68,13 @@ def vision_loop(region, protected, requests, results, stopped, engine,
                     continue
                 text, confidence = read_name(engine, image)
                 outcome, name = classify_name(text, confidence, protected)
-                results.put((encounter_id, outcome, name, time.monotonic()))
+                details = {"confidence": float(confidence)}
+                if diagnostics_dir is not None and (outcome == "unreadable" or name.casefold() == "unknown"):
+                    try:
+                        details.update(save_unknown_crop(image, diagnostics_dir, encounter_id, attempt, region, text, confidence))
+                    except OSError as exc:
+                        details["diagnostic_error"] = str(exc)
+                results.put((encounter_id, outcome, name, time.monotonic(), details))
                 if outcome == "legendary":
                     break
 

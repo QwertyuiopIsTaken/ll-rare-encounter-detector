@@ -11,7 +11,7 @@ from tkinter import messagebox, ttk
 
 from click_position import select_click_position, select_name_region
 from encounters import parse_names, EncounterOnset
-from run_automation import validate_interval
+from run_automation import validate_interval, validate_backup_delay
 
 ROOT = Path(__file__).resolve().parent
 
@@ -43,7 +43,7 @@ class AutomationGUI:
         ttk.Label(frame, text="Delay after encounter (seconds)").grid(row=2, column=0, sticky="w", pady=(15, 4))
         self.interval_box = ttk.Spinbox(frame, from_=4, to=20, increment=0.1, textvariable=self.interval, width=12)
         self.interval_box.grid(row=2, column=1, sticky="w", pady=(15, 4))
-        ttk.Label(frame, text="Delay: 4-20 seconds. One backup click after 5 seconds.").grid(row=3, column=0, columnspan=2, sticky="w")
+        ttk.Label(frame, text="Delay: 4-20 seconds. One backup click if no replacement encounter is accepted.").grid(row=3, column=0, columnspan=2, sticky="w")
         self.region_label = tk.StringVar(value="No name region selected")
         self.region_button = ttk.Button(frame, text="Select name rectangle", command=self.select_region)
         self.region_button.grid(row=4, column=0, sticky="ew", pady=10, padx=(0, 12))
@@ -54,6 +54,10 @@ class AutomationGUI:
         self.detect_corrupted = tk.BooleanVar(value=False)
         self.corrupted_box = ttk.Checkbutton(frame, text="Stop on corrupted animals (purple header)", variable=self.detect_corrupted)
         self.corrupted_box.grid(row=10, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        self.backup_delay = tk.StringVar(value="8.0")
+        ttk.Label(frame, text="Backup click delay (seconds)").grid(row=11, column=0, sticky="w", pady=(8, 0))
+        self.backup_box = ttk.Spinbox(frame, from_=1, to=60, increment=0.5, textvariable=self.backup_delay, width=12)
+        self.backup_box.grid(row=11, column=1, sticky="w", pady=(8, 0))
         ttk.Label(frame, text="Stop for these names — one per line, or comma-separated").grid(row=6, column=0, columnspan=2, sticky="w", pady=(10, 3))
         self.names_box = tk.Text(frame, height=5, width=48, wrap="word")
         self.names_box.grid(row=7, column=0, columnspan=2, sticky="ew")
@@ -97,6 +101,7 @@ class AutomationGUI:
     def settings(self):
         return {"position": self.position, "name_region": self.region,
                 "detect_corrupted": self.detect_corrupted.get(),
+                "backup_delay": self.backup_delay.get(),
                 "delay": self.interval.get(), "verify_names": self.verify_names.get(),
                 "stop_names": self.names_box.get("1.0", "end").strip(), "noise_db": self.noise_db.get()}
 
@@ -115,6 +120,7 @@ class AutomationGUI:
             self.noise_db.set(data.get("noise_db", "-38"))
             self.verify_names.set(data.get("verify_names", True))
             self.detect_corrupted.set(data.get("detect_corrupted", False))
+            self.backup_delay.set(data.get("backup_delay", "8.0"))
             self.names_box.insert("1.0", data.get("stop_names", ""))
             if self.position:
                 self.location.set(f"X: {self.position[0]}   Y: {self.position[1]}")
@@ -125,7 +131,7 @@ class AutomationGUI:
 
     def set_running(self, running):
         for control in (self.select_button, self.interval_box, self.start_button, self.clear_button,
-                        self.region_button, self.verify_box, self.names_box, self.noise_box, self.corrupted_box):
+                        self.region_button, self.verify_box, self.names_box, self.noise_box, self.corrupted_box, self.backup_box):
             control.configure(state="disabled" if running else "normal")
         self.stop_button.configure(state="normal" if running else "disabled")
 
@@ -134,6 +140,7 @@ class AutomationGUI:
             return
         try:
             interval = validate_interval(self.interval.get())
+            backup_delay = validate_backup_delay(self.backup_delay.get())
             if self.position is None:
                 raise ValueError("Select a click location first.")
             if (ROOT / "runtime/STOP.json").exists():
@@ -145,7 +152,7 @@ class AutomationGUI:
             parse_names(self.names_box.get("1.0", "end"))
             settings_path = self.save_settings()
             command = [sys.executable, "-u", str(ROOT / "live_detect.py"), "--auto-run",
-                       "--click-position", *(str(x) for x in self.position), "--run-delay", str(interval), "--settings", str(settings_path)]
+                       "--click-position", *(str(x) for x in self.position), "--run-delay", str(interval), "--backup-delay", str(backup_delay), "--settings", str(settings_path)]
             self.process = subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE,
                                             stderr=subprocess.STDOUT, text=True, encoding="utf-8",
                                             env=os.environ | {"PYTHONIOENCODING": "utf-8"},
@@ -211,7 +218,7 @@ class AutomationGUI:
                 self.activity = "Clicked once — waiting for the next encounter"
                 self.status.set(self.activity)
             if kind == "backup_scheduled":
-                self.activity = "First click sent — backup click in 5 seconds unless a new encounter is heard"
+                self.activity = f"First click sent — backup in {event['delay']:g} seconds unless a replacement encounter is accepted"
                 self.status.set(self.activity)
             if kind == "backup_cancelled":
                 self.activity = "New encounter heard — backup click cancelled"
