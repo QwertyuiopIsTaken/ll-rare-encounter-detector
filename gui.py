@@ -1,133 +1,263 @@
-"""Small desktop control panel; automation runs in a separately stoppable process."""
+"""Tabbed desktop controller. All UI updates and shortcuts run on the Tk thread."""
+from datetime import datetime
 import json
+import math
 import os
 from pathlib import Path
 import queue
 import subprocess
 import sys
 import threading
+import time
 import tkinter as tk
 from tkinter import messagebox, ttk
+from tkinter.scrolledtext import ScrolledText
 
 from click_position import select_click_position, select_name_region
+from detection_options import DetectionOptions
+from encounter_history import EncounterHistory
 from encounters import parse_names, EncounterOnset
+from global_hotkeys import GlobalHotkeys
 from run_automation import validate_interval, validate_backup_delay
 
 ROOT = Path(__file__).resolve().parent
 
 
 class AutomationGUI:
-    def __init__(self, window):
-        self.window = window
-        self.process = None
-        self.reader = None
-        self.position = None
-        self.exit_position = None
-        self.region = None
-        self.activity = "Listening — waiting for an encounter"
-        self.closing = False
-        self.stopping = False
-        self.detected = False
+    def __init__(self, window, hotkeys=None):
+        self.window, self.hotkeys = window, hotkeys or GlobalHotkeys()
+        self.process = self.reader = None
+        self.position = self.region = self.exit_position = None
+        self.closing = self.stopping = self.detected = False
+        self.selecting = False
+        self.exit_deadline = None
         self.messages = queue.Queue()
-        self.status = tk.StringVar(value="Stopped")
-        self.location = tk.StringVar(value="No location selected")
+        self.controls = []
+        self.activity = "Ready. Complete Locations and choose your targets before starting."
+        self.status = tk.StringVar(value=self.activity)
+        self.countdown = tk.StringVar(value="No window close scheduled")
+        self.score = tk.StringVar(value="Waiting for audio")
+        self.location = tk.StringVar(value="Not selected")
+        self.region_label = tk.StringVar(value="Not selected")
+        self.exit_location = tk.StringVar(value="Not selected — alarm only")
         self.interval = tk.StringVar(value="4.0")
-        self.score = tk.StringVar(value="Shimmer score: —")
-        window.title("Shimmer Detector")
-        window.resizable(False, False)
-        frame = ttk.Frame(window, padding=20)
-        frame.grid()
-        ttk.Label(frame, text="Shimmer automation", font=("Segoe UI", 16)).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 15))
-        self.select_button = ttk.Button(frame, text="Select click location", command=self.select)
-        self.select_button.grid(row=1, column=0, sticky="ew", padx=(0, 12))
-        ttk.Label(frame, textvariable=self.location).grid(row=1, column=1, sticky="w")
-        ttk.Label(frame, text="Delay after encounter (seconds)").grid(row=2, column=0, sticky="w", pady=(15, 4))
-        self.interval_box = ttk.Spinbox(frame, from_=4, to=20, increment=0.1, textvariable=self.interval, width=12)
-        self.interval_box.grid(row=2, column=1, sticky="w", pady=(15, 4))
-        ttk.Label(frame, text="Delay: 4-20 seconds. One backup click if no replacement encounter is accepted.").grid(row=3, column=0, columnspan=2, sticky="w")
-        self.region_label = tk.StringVar(value="No name region selected")
-        self.region_button = ttk.Button(frame, text="Select name rectangle", command=self.select_region)
-        self.region_button.grid(row=4, column=0, sticky="ew", pady=10, padx=(0, 12))
-        ttk.Label(frame, textvariable=self.region_label).grid(row=4, column=1, sticky="w")
-        self.verify_names = tk.BooleanVar(value=True)
-        self.verify_box = ttk.Checkbutton(frame, text="Read names and stop on matches from the list", variable=self.verify_names)
-        self.verify_box.grid(row=5, column=0, columnspan=2, sticky="w")
-        self.detect_corrupted = tk.BooleanVar(value=False)
-        self.corrupted_box = ttk.Checkbutton(frame, text="Stop on corrupted animals (purple header)", variable=self.detect_corrupted)
-        self.corrupted_box.grid(row=10, column=0, columnspan=2, sticky="w", pady=(8, 0))
         self.backup_delay = tk.StringVar(value="8.0")
-        ttk.Label(frame, text="Backup click delay (seconds)").grid(row=11, column=0, sticky="w", pady=(8, 0))
-        self.backup_box = ttk.Spinbox(frame, from_=1, to=60, increment=0.5, textvariable=self.backup_delay, width=12)
-        self.backup_box.grid(row=11, column=1, sticky="w", pady=(8, 0))
-        self.exit_location = tk.StringVar(value="Not selected (alarm only)")
-        exit_frame = ttk.Frame(frame)
-        exit_frame.grid(row=16, column=0, columnspan=2, sticky="ew", pady=(12, 0))
-        self.exit_button = ttk.Button(exit_frame, text="Select window close button", command=self.select_exit)
-        self.exit_button.pack(side="left")
-        self.exit_clear = ttk.Button(exit_frame, text="Disable auto-exit", command=self.clear_exit)
-        self.exit_clear.pack(side="left", padx=8)
-        ttk.Label(frame, textvariable=self.exit_location).grid(row=17, column=0, columnspan=2, sticky="w")
-        ttk.Label(frame, text="Stop for these names — one per line, or comma-separated").grid(row=6, column=0, columnspan=2, sticky="w", pady=(10, 3))
-        self.names_box = tk.Text(frame, height=5, width=48, wrap="word")
-        self.names_box.grid(row=7, column=0, columnspan=2, sticky="ew")
         self.noise_db = tk.StringVar(value="-38")
-        ttk.Label(frame, text="Encounter volume threshold (dBFS)").grid(row=8, column=0, sticky="w", pady=(10, 3))
-        self.noise_box = ttk.Spinbox(frame, from_=-80, to=-5, increment=1, textvariable=self.noise_db, width=12)
-        self.noise_box.grid(row=8, column=1, sticky="w", pady=(10, 3))
-        ttk.Label(frame, text="More negative = more sensitive. Keep game music off.").grid(row=9, column=0, columnspan=2, sticky="w")
-        self.start_button = ttk.Button(frame, text="Start", command=self.start)
-        self.start_button.grid(row=12, column=0, sticky="ew", pady=15, padx=(0, 12))
-        self.stop_button = ttk.Button(frame, text="Stop", command=self.stop, state="disabled")
-        self.stop_button.grid(row=12, column=1, sticky="ew", pady=15)
-        ttk.Label(frame, textvariable=self.status, wraplength=420).grid(row=13, column=0, columnspan=2, sticky="w")
-        ttk.Label(frame, textvariable=self.score).grid(row=14, column=0, columnspan=2, sticky="w", pady=6)
-        self.clear_button = ttk.Button(frame, text="Clear saved shimmer stop…", command=self.clear_stop)
-        self.clear_button.grid(row=15, column=0, columnspan=2, sticky="ew", pady=(10, 0))
+        self.verify_names = tk.BooleanVar(value=False)
+        self.detect_shimmer = tk.BooleanVar(value=True)
+        self.detect_corrupted = tk.BooleanVar(value=False)
+        self.start_key = tk.StringVar(value="F6")
+        self.stop_key = tk.StringVar(value="F7")
+        self.key_status = tk.StringVar(value="")
+        self.target_status = tk.StringVar(value="At least one target must stay selected. OCR always logs names.")
+        self.history = EncounterHistory(ROOT / "runtime/history.json")
+        self.history_dirty, self.last_history_save = False, time.monotonic()
+        window.title("Loomian Encounter Detector")
+        window.geometry("880x680")
+        window.minsize(760, 580)
+        window.option_add("*Font", "{Segoe UI} 10")
+        style = ttk.Style(window)
+        if "vista" in style.theme_names():
+            style.theme_use("vista")
+        style.configure("TNotebook.Tab", padding=(12, 7))
+        outer = ttk.Frame(window, padding=16)
+        outer.pack(fill="both", expand=True)
+        ttk.Label(outer, text="Encounter Detector", font=("Segoe UI", 20, "bold")).pack(anchor="w")
+        ttk.Label(outer, text="Listen for encounters, protect your targets, and review your finds.").pack(anchor="w", pady=(2, 14))
+        self.tabs = ttk.Notebook(outer)
+        self.tabs.pack(fill="both", expand=True)
+        self.pages = {}
+        for name in ("Controls", "Locations", "Targets", "Names", "Timers", "Keybinds", "History", "Help"):
+            page = ttk.Frame(self.tabs, padding=18)
+            self.tabs.add(page, text=name)
+            self.pages[name] = page
+        self.build_controls()
+        self.build_locations()
+        self.build_targets()
+        self.build_timers()
+        self.build_keys()
+        self.build_history()
+        self.build_help()
         self.load_settings()
+        self.history.load(ROOT / "runtime/encounters.jsonl")
+        for key in self.history.rows:
+            self.show_history_row(key)
+        self.apply_hotkeys(show_error=False)
         window.protocol("WM_DELETE_WINDOW", self.close)
         window.after(100, self.poll)
 
-    def select(self):
+    def card(self, page, title):
+        frame = ttk.LabelFrame(self.pages[page], text=title, padding=14)
+        frame.pack(fill="x", pady=(0, 14))
+        return frame
+
+    def build_controls(self):
+        frame = self.card("Controls", "Automation")
+        self.start_button = ttk.Button(frame, text="▶  Start", command=self.start)
+        self.stop_button = ttk.Button(frame, text="■  Stop", command=self.stop, state="disabled")
+        self.start_button.pack(side="left", ipadx=35, ipady=12, padx=(0, 14))
+        self.stop_button.pack(side="left", ipadx=35, ipady=12)
+        ttk.Label(self.pages["Controls"], textvariable=self.status, wraplength=730,
+                  font=("Segoe UI", 12)).pack(anchor="w", pady=14)
+        timer = self.card("Controls", "Automatic window close")
+        ttk.Label(timer, textvariable=self.countdown, font=("Segoe UI", 22, "bold")).pack(anchor="w")
+        ttk.Label(timer, text="A rare find beeps for 5 seconds, then waits 10 more. Move your mouse to cancel closing.",
+                  wraplength=700).pack(anchor="w", pady=(8, 0))
+        ttk.Label(self.pages["Controls"], textvariable=self.score).pack(anchor="w", pady=8)
+        ttk.Label(self.pages["Controls"], textvariable=self.key_status, wraplength=730).pack(anchor="w")
+
+    def build_locations(self):
+        for title, label, action in (("Run button", self.location, self.select),
+                                      ("Animal name header", self.region_label, self.select_region),
+                                      ("Roblox window close (X)", self.exit_location, self.select_exit)):
+            frame = self.card("Locations", title)
+            button = ttk.Button(frame, text="Select location" if title != "Animal name header" else "Select rectangle", command=action)
+            button.pack(side="left", padx=(0, 18))
+            self.controls.append(button)
+            ttk.Label(frame, textvariable=label).pack(side="left")
+        button = ttk.Button(self.pages["Locations"], text="Disable automatic closing", command=self.clear_exit)
+        button.pack(anchor="w")
+        self.controls.append(button)
+        ttk.Label(self.pages["Locations"], text="Select the name header including its blue/purple background, without level or health bars. All selections are intercepted and do not activate the game buttons.", wraplength=720).pack(anchor="w", pady=14)
+
+    def build_targets(self):
+        frame = self.card("Targets", "Stop automation when any selected target is found")
+        for label, var in (("A name from my list", self.verify_names), ("A shimmering sound", self.detect_shimmer),
+                           ("A corrupted animal (purple header)", self.detect_corrupted)):
+            button = ttk.Checkbutton(frame, text=label, variable=var, command=lambda v=var: self.target_changed(v))
+            button.pack(anchor="w", pady=4)
+            self.controls.append(button)
+        button = ttk.Button(frame, text="Select all targets", command=self.all_targets)
+        button.pack(anchor="w", pady=(8, 0))
+        self.controls.append(button)
+        ttk.Label(self.pages["Targets"], textvariable=self.target_status, wraplength=730).pack(anchor="w", pady=(0, 10))
+        ttk.Label(self.pages["Targets"], text="Edit your protected-name list in the Names tab. Name reading remains active for History even when name targeting is off.", wraplength=720).pack(anchor="w", pady=10)
+        ttk.Label(self.pages["Names"], text="Animal names — one per line or comma-separated", font=("Segoe UI", 12, "bold")).pack(anchor="w")
+        ttk.Label(self.pages["Names"], text="This list stops automation only when listed-name targeting is selected in Targets.", wraplength=720).pack(anchor="w", pady=10)
+        self.names_box = ScrolledText(self.pages["Names"], height=12, wrap="word", font=("Segoe UI", 11))
+        self.names_box.pack(fill="both", expand=True, pady=(6, 0))
+        self.controls.append(self.names_box)
+
+    def build_timers(self):
+        for title, var, lower, upper, note in (
+            ("Delay after encounter (seconds)", self.interval, 4, 20, "Scan starts 0.5 seconds before each click."),
+            ("Backup click delay (seconds)", self.backup_delay, 1, 60, "One retry after the first click, unless a replacement encounter is accepted."),
+            ("Encounter sound threshold (dBFS)", self.noise_db, -80, -5, "More negative is more sensitive. Any loud speaker sound can trigger an encounter.")):
+            frame = self.card("Timers", title)
+            box = ttk.Spinbox(frame, from_=lower, to=upper, increment=.5 if lower > 0 else 1, textvariable=var, width=12)
+            box.pack(anchor="w")
+            ttk.Label(frame, text=note, wraplength=700).pack(anchor="w", pady=(8, 0))
+            self.controls.append(box)
+
+    def build_keys(self):
+        frame = self.card("Keybinds", "Global keyboard shortcuts")
+        for row, (label, var) in enumerate((("Start", self.start_key), ("Stop", self.stop_key))):
+            ttk.Label(frame, text=label).grid(row=row, column=0, sticky="w", padx=(0, 20), pady=8)
+            entry = ttk.Entry(frame, textvariable=var, width=25)
+            entry.grid(row=row, column=1)
+            self.controls.append(entry)
+        button = ttk.Button(frame, text="Apply shortcuts", command=self.apply_hotkeys)
+        button.grid(row=2, column=0, columnspan=2, sticky="w", pady=12)
+        self.controls.append(button)
+        ttk.Label(self.pages["Keybinds"], text="Examples: F6, F7, Ctrl+Alt+S. Start and Stop must be different. Shortcuts work while Roblox is focused. If a shortcut is already in use, choose another.", wraplength=710).pack(anchor="w", pady=10)
+        ttk.Label(self.pages["Keybinds"], textvariable=self.key_status, wraplength=710).pack(anchor="w")
+
+    def build_history(self):
+        frame = ttk.Frame(self.pages["History"])
+        frame.pack(fill="both", expand=True)
+        self.history_table = ttk.Treeview(frame, columns=("time", "name", "status"), show="headings")
+        for key, label, width in (("time", "Encounter time", 185), ("name", "Animal name", 200), ("status", "Result", 230)):
+            self.history_table.heading(key, text=label)
+            self.history_table.column(key, width=width)
+        scroll = ttk.Scrollbar(frame, orient="vertical", command=self.history_table.yview)
+        self.history_table.configure(yscrollcommand=scroll.set)
+        self.history_table.pack(side="left", fill="both", expand=True)
+        scroll.pack(side="right", fill="y")
+        ttk.Button(self.pages["History"], text="Clear encounter history", command=self.clear_history).pack(anchor="e", pady=(12, 0))
+        ttk.Label(self.pages["History"], text="Clearing this history leaves diagnostic logs and OCR screenshots intact.").pack(anchor="w", pady=6)
+
+    def build_help(self):
+        help_text = """SETUP
+1. Keep Roblox in windowed mode. Select Run, the name-header rectangle, and optionally the window's X button in Locations.
+2. Choose at least one target. Add names if listed-name targeting is enabled. OCR always reads names for History.
+3. Set encounter and backup delays. Select and apply your Start/Stop shortcuts.
+4. Open Controls and Start. Use Stop or the global Stop shortcut whenever needed.
+
+GAME AND AUDIO
+Turn background music and ambient sounds off in the game. Keep other programs silent: speaker capture hears their audio too. Nearby players and abilities can produce false encounter sounds.
+
+KEEP THE SCREEN FIXED
+Do not move or resize Roblox after selecting locations. Keep the header and Run button unobscured. Avoid moving the mouse during automation; moving it during the rare-alert countdown cancels automatic closing.
+
+CLICKING AND TARGETS
+An encounter sound schedules a first click. Each first/backup click gets a fresh scan 0.5 seconds before it. Listed names and purple headers stop only when their targets are enabled. Shimmer inference is skipped when its target is off. Unknown OCR text does not by itself stop a click.
+The backup is one extra click, not a repeating loop. A sound rejected during cooldown preserves the backup. A replacement encounter gets a new timer.
+
+RARE ALERT
+A detected target stops automation, beeps for 5 seconds and waits 10 more before clicking the selected Roblox X. The Controls countdown starts at 15 seconds. Move the mouse or press Stop to cancel closing. Without an X location the alarm is notification-only.
+
+RESTART AND HISTORY
+Press Start again once the previous process has finished. No stop-flag deletion is required; old STOP.json files are ignored. History shows encounter times, names and outcomes. Clear History does not remove diagnostic logs.
+
+LIMITS
+The first successful flee cannot be undone by a later backup scan. Verify crop selection and timing in-game before unattended use. Saved unknown crops are in runtime/ocr_unknown; process errors are in runtime/gui.log.
+"""
+        box = ScrolledText(self.pages["Help"], wrap="word", font=("Segoe UI", 10))
+        box.pack(fill="both", expand=True)
+        box.insert("1.0", help_text)
+        box.configure(state="disabled")
+
+    def target_changed(self, changed):
+        if not any(v.get() for v in (self.verify_names, self.detect_shimmer, self.detect_corrupted)):
+            changed.set(True)
+            self.target_status.set("At least one target is required; the last target was kept enabled.")
+        else:
+            self.target_status.set("OCR always logs names. Disabled target checks do not run.")
+
+    def all_targets(self):
+        for var in (self.verify_names, self.detect_shimmer, self.detect_corrupted): var.set(True)
+        self.target_status.set("All targets selected.")
+
+    def select_point(self, attribute, label, prompt):
+        self.selecting = True
         self.window.withdraw()
         try:
-            position = select_click_position(self.window)
-            if position is not None:
-                self.position = position
-                self.location.set(f"X: {position[0]}   Y: {position[1]}")
+            point = select_click_position(self.window, prompt=prompt)
+            if point is not None:
+                setattr(self, attribute, point)
+                label.set(f"X {point[0]}, Y {point[1]}")
         finally:
+            self.selecting = False
             self.window.deiconify()
 
-    def select_region(self):
-        self.window.withdraw()
-        try:
-            region = select_name_region(self.window)
-            if region is not None:
-                self.region = region
-                self.region_label.set(f"{region['width']} × {region['height']} at {region['left']}, {region['top']}")
-        finally:
-            self.window.deiconify()
+    def select(self):
+        self.select_point("position", self.location, "Click the Run button location. Escape cancels.")
 
     def select_exit(self):
-        self.window.withdraw()
-        try:
-            position = select_click_position(self.window, prompt="Click the Roblox window's close (X) button to select its location.\nThis selection will not close the window. Escape cancels.")
-            if position is not None:
-                self.exit_position = position
-                self.exit_location.set(f"Window close: X {position[0]}, Y {position[1]}")
-        finally:
-            self.window.deiconify()
+        self.select_point("exit_position", self.exit_location, "Click the Roblox window X location. This selection will not close it. Escape cancels.")
 
     def clear_exit(self):
         self.exit_position = None
-        self.exit_location.set("Not selected (alarm only)")
+        self.exit_location.set("Not selected — alarm only")
+
+    def select_region(self):
+        self.selecting = True
+        self.window.withdraw()
+        try:
+            region = select_name_region(self.window)
+            if region:
+                self.region = region
+                self.region_label.set(f"{region['width']} × {region['height']} at {region['left']}, {region['top']}")
+        finally:
+            self.selecting = False
+            self.window.deiconify()
 
     def settings(self):
-        return {"position": self.position, "name_region": self.region,
-                "exit_position": self.exit_position,
-                "detect_corrupted": self.detect_corrupted.get(),
-                "backup_delay": self.backup_delay.get(),
-                "delay": self.interval.get(), "verify_names": self.verify_names.get(),
-                "stop_names": self.names_box.get("1.0", "end").strip(), "noise_db": self.noise_db.get()}
+        return {"position": self.position, "exit_position": self.exit_position, "name_region": self.region,
+                "delay": self.interval.get(), "backup_delay": self.backup_delay.get(), "noise_db": self.noise_db.get(),
+                "target_names": self.verify_names.get(), "detect_shimmer": self.detect_shimmer.get(),
+                "detect_corrupted": self.detect_corrupted.get(), "stop_names": self.names_box.get("1.0", "end").strip(),
+                "start_key": self.start_key.get(), "stop_key": self.stop_key.get()}
 
     def save_settings(self):
         path = ROOT / "runtime/automation.json"
@@ -138,69 +268,73 @@ class AutomationGUI:
     def load_settings(self):
         try:
             data = json.loads((ROOT / "runtime/automation.json").read_text(encoding="utf-8"))
-            self.position = data.get("position")
-            self.exit_position = data.get("exit_position")
-            if self.exit_position:
-                self.exit_location.set(f"Window close: X {self.exit_position[0]}, Y {self.exit_position[1]}")
-            self.region = data.get("name_region")
-            self.interval.set(str(max(4.0, min(20.0, float(data.get("delay", 4.0))))))
+            self.position, self.region, self.exit_position = data.get("position"), data.get("name_region"), data.get("exit_position")
+            self.interval.set(str(max(4, min(20, float(data.get("delay", 4))))))
+            self.backup_delay.set(data.get("backup_delay", "8"))
             self.noise_db.set(data.get("noise_db", "-38"))
-            self.verify_names.set(data.get("verify_names", True))
-            self.detect_corrupted.set(data.get("detect_corrupted", False))
-            self.backup_delay.set(data.get("backup_delay", "8.0"))
+            options = DetectionOptions.from_settings(data)
+            self.verify_names.set(options.names)
+            self.detect_shimmer.set(options.shimmer)
+            self.detect_corrupted.set(options.corrupted)
+            if not any((options.names, options.shimmer, options.corrupted)): self.detect_shimmer.set(True)
             self.names_box.insert("1.0", data.get("stop_names", ""))
-            if self.position:
-                self.location.set(f"X: {self.position[0]}   Y: {self.position[1]}")
-            if self.region:
-                self.region_label.set(f"{self.region['width']} × {self.region['height']} selected")
-        except (OSError, ValueError, KeyError, TypeError):
+            self.start_key.set(data.get("start_key", "F6"))
+            self.stop_key.set(data.get("stop_key", "F7"))
+            for point, label in ((self.position, self.location), (self.exit_position, self.exit_location)):
+                if point: label.set(f"X {point[0]}, Y {point[1]}")
+            if self.region: self.region_label.set(f"{self.region['width']} × {self.region['height']} selected")
+        except (OSError, ValueError, TypeError, KeyError):
             pass
 
+    def apply_hotkeys(self, show_error=True):
+        try:
+            self.hotkeys.apply(self.start_key.get(), self.stop_key.get())
+            self.key_status.set(f"Global shortcuts: Start {self.start_key.get()} · Stop {self.stop_key.get()}")
+            self.save_settings()
+        except (ValueError, OSError) as exc:
+            self.key_status.set(str(exc))
+            if show_error: messagebox.showerror("Shortcuts", str(exc), parent=self.window)
+
     def set_running(self, running):
-        for control in (self.select_button, self.interval_box, self.start_button, self.clear_button,
-                        self.region_button, self.verify_box, self.names_box, self.noise_box, self.corrupted_box, self.backup_box, self.exit_button, self.exit_clear):
-            control.configure(state="disabled" if running else "normal")
+        for control in self.controls: control.configure(state="disabled" if running else "normal")
+        self.start_button.configure(state="disabled" if running else "normal")
         self.stop_button.configure(state="normal" if running else "disabled")
 
     def start(self):
-        if self.process is not None:
-            return
+        if self.process is not None: return
+        if getattr(self, "selecting", False): return
         try:
             interval = validate_interval(self.interval.get())
-            backup_delay = validate_backup_delay(self.backup_delay.get())
-            if self.position is None:
-                raise ValueError("Select a click location first.")
-            if (ROOT / "runtime/STOP.json").exists():
-                raise ValueError("A saved shimmer stop exists. Review the encounter, then clear it before starting.")
+            backup = validate_backup_delay(self.backup_delay.get())
+            options = DetectionOptions(self.verify_names.get(), self.detect_shimmer.get(), self.detect_corrupted.get())
+            options.validate(parse_names(self.names_box.get("1.0", "end")) if options.names else None)
             EncounterOnset(float(self.noise_db.get()))
-            if self.verify_names.get() or self.detect_corrupted.get():
-                if not self.region:
-                    raise ValueError("Select the name-header rectangle, including its background.")
-            parse_names(self.names_box.get("1.0", "end"))
-            settings_path = self.save_settings()
-            command = [sys.executable, "-u", str(ROOT / "live_detect.py"), "--auto-run",
-                       "--click-position", *(str(x) for x in self.position), "--run-delay", str(interval), "--backup-delay", str(backup_delay), "--settings", str(settings_path)]
-            self.process = subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE,
-                                            stderr=subprocess.STDOUT, text=True, encoding="utf-8",
-                                            env=os.environ | {"PYTHONIOENCODING": "utf-8"},
-                                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            if self.position is None or self.region is None:
+                raise ValueError("Select the Run location and name-header rectangle in Locations. OCR is required for history.")
+            path = self.save_settings()
+            command = [sys.executable, "-u", str(ROOT / "live_detect.py"), "--auto-run", "--click-position",
+                       *(str(value) for value in self.position), "--run-delay", str(interval), "--backup-delay", str(backup), "--settings", str(path)]
+            self.process = subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                text=True, encoding="utf-8", env=os.environ | {"PYTHONIOENCODING": "utf-8"},
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except (ValueError, OSError) as exc:
             messagebox.showerror("Cannot start", str(exc), parent=self.window)
             return
         self.detected = self.stopping = False
+        self.exit_deadline = None
+        self.countdown.set("No window close scheduled")
         self.activity = "Listening — waiting for an encounter"
-        self.status.set("Starting model and collecting audio…")
-        self.score.set("Shimmer score: —")
+        self.status.set("Starting model/OCR and collecting audio…")
+        self.score.set("Waiting for audio")
         self.set_running(True)
+        self.tabs.select(self.pages["Controls"])
         self.reader = threading.Thread(target=self.read_output, args=(self.process,), daemon=True)
         self.reader.start()
 
     def read_output(self, process):
-        # No Tk access from this thread. Always drain stdout to avoid blocking
-        # the detector if its status pipe fills.
-        log = ROOT / "runtime/gui.log"
-        log.parent.mkdir(parents=True, exist_ok=True)
-        with log.open("w", encoding="utf-8") as output:
+        path = ROOT / "runtime/gui.log"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("w", encoding="utf-8") as output:
             for line in process.stdout:
                 output.write(line)
                 output.flush()
@@ -211,80 +345,93 @@ class AutomationGUI:
         if self.process is not None and self.process.poll() is None:
             self.stopping = True
             self.process.terminate()
+            self.exit_deadline = None
+            self.countdown.set("Automatic closing cancelled")
             self.status.set("Stopping…")
             self.stop_button.configure(state="disabled")
 
-    def clear_stop(self):
-        if self.process is None and messagebox.askyesno("Rearm detector", "Have you reviewed the encounter and want to clear the saved stop?", parent=self.window):
-            (ROOT / "runtime/STOP.json").unlink(missing_ok=True)
-            self.status.set("Saved stop cleared. Ready to start.")
+    def show_history_row(self, key):
+        row = self.history.rows[key]
+        values = (datetime.fromtimestamp(row["time"]).strftime("%Y-%m-%d %H:%M:%S"), row["name"], row["status"])
+        if self.history_table.exists(key): self.history_table.item(key, values=values)
+        else: self.history_table.insert("", "end", iid=key, values=values)
+
+    def clear_history(self):
+        self.history.clear()
+        self.history_table.delete(*self.history_table.get_children())
+        self.history_dirty = False
+
+    def handle_event(self, event):
+        key = self.history.ingest(event)
+        if key:
+            self.show_history_row(key)
+            self.history_dirty = True
+        if "score" in event:
+            score = event["score"]
+            text = f"Shimmer score: {score:.4f}" if score is not None else "Shimmer model off"
+            if "noise_db" in event: text += f" · Volume {event['noise_db']:.1f} dBFS"
+            self.score.set(text)
+        kind = event.get("event")
+        if kind == "encounter": self.activity = "Encounter heard — waiting for its scan/click"
+        if kind == "name_checked": self.activity = f"Name: {event.get('name') or 'unknown'}"
+        if kind == "run_clicked": self.activity = f"Click {event.get('click_number', 1)} sent"
+        if kind == "backup_scheduled": self.activity = f"Backup click scheduled in {event['delay']:g} seconds"
+        if kind == "backup_cancelled": self.activity = "Replacement encounter accepted; backup cancelled"
+        if not self.detected and not self.stopping: self.status.set(self.activity)
+        if kind in {"legendary", "corrupted", "shimmer", "paused"}:
+            self.detected = True
+            self.status.set(f"{kind.title()}: {event.get('name', '')} {event.get('reason', '')}".strip())
+        if kind == "rare_alert":
+            self.exit_deadline = event.get("close_at_unix", time.time() + 15) if event.get("auto_close_enabled", True) else None
+            self.countdown.set("15 seconds" if self.exit_deadline else "Alarm only — close location not selected")
+            self.status.set("Target found. Move the mouse to cancel automatic closing.")
+        if kind == "auto_exit_cancelled":
+            self.exit_deadline = None
+            self.countdown.set("Automatic closing cancelled")
+            self.status.set(event["reason"])
+        if kind == "auto_exit_clicked":
+            self.exit_deadline = None
+            self.countdown.set("Window close click sent")
 
     def poll(self):
+        for action in self.hotkeys.poll():
+            self.start() if action == "start" else self.stop()
         for _ in range(200):
-            try:
-                line = self.messages.get_nowait()
-            except queue.Empty:
-                break
-            try:
-                event = json.loads(line)
-            except (ValueError, TypeError):
-                continue
-            if "score" in event:
-                volume = f" | Volume: {event['noise_db']:.1f} dBFS" if "noise_db" in event else ""
-                self.score.set(f"Shimmer score: {event['score']:.4f}" + volume)
-                if not self.stopping and not self.detected:
-                    self.status.set(self.activity)
-            kind = event.get("event")
-            if kind == "encounter":
-                self.activity = "Encounter heard — checking name and listening for shimmer"
-                self.status.set(self.activity)
-            if kind == "name_checked":
-                self.activity = f"Name: {event.get('name') or 'unknown'} ({event.get('outcome', event.get('name_status', 'unknown'))})"
-                self.status.set(self.activity)
-            if kind == "run_clicked":
-                self.activity = "Clicked once — waiting for the next encounter"
-                self.status.set(self.activity)
-            if kind == "backup_scheduled":
-                self.activity = f"First click sent — backup in {event['delay']:g} seconds unless a replacement encounter is accepted"
-                self.status.set(self.activity)
-            if kind == "backup_cancelled":
-                self.activity = "New encounter heard — backup click cancelled"
-                self.status.set(self.activity)
-            if kind in ("legendary", "paused", "corrupted"):
-                self.detected = True
-                self.status.set(f"{event.get('name', '')} {event.get('reason', kind)} — stopped")
-            if kind == "shimmer":
-                self.detected = True
-                self.status.set("Shimmer detected — automation stopped.")
-            if kind == "rare_alert":
-                self.status.set("Rare animal found! Alarm: 5 seconds, then 10 seconds to move your mouse and cancel exit.")
-            if kind == "auto_exit_cancelled":
-                self.status.set(f"Automatic exit cancelled: {event['reason']}. Automation remains stopped.")
-            if kind == "auto_exit_clicked":
-                self.status.set("Window close button clicked. Automation remains stopped.")
-        if (self.process is not None and self.process.poll() is not None
-                and not self.reader.is_alive() and self.messages.empty()):
+            try: line = self.messages.get_nowait()
+            except queue.Empty: break
+            try: self.handle_event(json.loads(line))
+            except (ValueError, TypeError): continue
+        if self.exit_deadline is not None:
+            remaining = max(0, math.ceil(self.exit_deadline - time.time()))
+            self.countdown.set(f"{remaining} seconds until window close")
+        if self.history_dirty and time.monotonic() - self.last_history_save >= 1:
+            self.history.save()
+            self.history_dirty = False
+            self.last_history_save = time.monotonic()
+        if self.process is not None and self.process.poll() is not None and not self.reader.is_alive() and self.messages.empty():
             code = self.process.returncode
             self.process = None
             self.set_running(False)
-            if not self.detected:
-                self.status.set("Stopped" if self.stopping or code == 0 else "Automation stopped with an error. See runtime/gui.log.")
+            if self.stopping: self.status.set("Stopped")
+            elif not self.detected: self.status.set("Stopped" if code == 0 else "Process error — see runtime/gui.log")
+            if self.exit_deadline is not None:
+                self.exit_deadline = None
+                self.countdown.set("Automatic closing ended")
         if self.closing and self.process is None:
+            self.hotkeys.close()
+            self.history.save()
             self.window.destroy()
             return
         self.window.after(100, self.poll)
 
     def close(self):
-        try:
-            self.save_settings()
-        except OSError:
-            pass
+        try: self.save_settings()
+        except OSError: pass
         self.closing = True
         self.stop()
 
 
 def main():
-    # Match the coordinate system used by PyAutoGUI on scaled Windows displays.
     if sys.platform == "win32":
         import ctypes
         ctypes.windll.user32.SetProcessDPIAware()

@@ -158,6 +158,7 @@ class EncounterJournal:
     def __init__(self, path):
         self.path = Path(path)
         self.current = None
+        self.session_id = str(time.time_ns())
 
     def begin(self, encounter_id):
         self.current = {"id": encounter_id, "name": "unknown", "name_status": "pending"}
@@ -170,7 +171,7 @@ class EncounterJournal:
         return self.record("name_checked", ocr_text=name, **details)
 
     def record(self, event, **fields):
-        row = {"event": event, "time_unix": time.time(),
+        row = {"event": event, "time_unix": time.time(), "session_id": self.session_id,
                **(self.current or {"id": None, "name": "unknown", "name_status": "not_scanned"}), **fields}
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.path.open("a", encoding="utf-8") as output:

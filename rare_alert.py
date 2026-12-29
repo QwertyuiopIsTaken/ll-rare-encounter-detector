@@ -67,7 +67,8 @@ def run_alert(mouse, foreground, emit, alarm=start_alarm, clock=time.monotonic, 
     origin, target = tuple(mouse.position()), foreground()
     started = clock()
     alarm_failed = alarm()
-    emit("rare_alert", beep_seconds=5, exit_after_seconds=15)
+    emit("rare_alert", beep_seconds=5, exit_after_seconds=15,
+         close_at_unix=time.time() + 15, auto_close_enabled=exit_position is not None)
     cancelled = None
 
     def cancellation():

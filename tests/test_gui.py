@@ -21,6 +21,7 @@ class GUIControlTests(unittest.TestCase):
         gui.process = Mock()
         gui.process.poll.return_value = None
         gui.status = Mock()
+        gui.countdown = Mock()
         gui.stop_button = Mock()
         gui.stop()
         gui.process.terminate.assert_called_once()

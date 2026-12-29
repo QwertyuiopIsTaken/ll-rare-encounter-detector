@@ -1,4 +1,4 @@
-"""Monitor Windows speaker loopback and emit a latched, cooperative stop signal."""
+"""Monitor Windows speaker loopback and run encounter automation for selected targets."""
 import argparse
 from collections import deque
 import ctypes
@@ -13,8 +13,8 @@ import time
 import numpy as np
 
 from audio_utils import resample_audio, save_audio
-from features import rms
-from inference import ShimmerDetector
+from features import rms, AudioConfig
+from detection_options import DetectionOptions
 from run_automation import select_click_position, validate_interval, validate_backup_delay
 from encounters import EncounterOnset, EncounterPolicy, parse_names, EncounterJournal, ClickScanGate
 from name_vision import make_engine, vision_worker
@@ -76,7 +76,7 @@ def main():
     parser.add_argument("--hits", type=int, default=2, help="Consecutive positive windows before stop")
     parser.add_argument("--threshold", type=float)
     parser.add_argument("--min-rms", type=float, default=1e-5)
-    parser.add_argument("--stop-file", type=Path, default=Path("runtime/STOP.json"))
+    parser.add_argument("--event-dir", type=Path, default=Path("runtime"))
     parser.add_argument("--event-audio", type=Path, default=Path("runtime/detected.wav"))
     parser.add_argument("--auto-run", action="store_true", help="Click a user-selected position while shimmer is absent")
     parser.add_argument("--click-position", nargs=2, type=int, metavar=("X", "Y"), help="Use coordinates instead of the click-to-select overlay")
@@ -94,34 +94,40 @@ def main():
         for speaker in speakers:
             print(json.dumps({"name": speaker.name, "id": speaker.id}))
         return
-    if args.stop_file.exists():
-        parser.error(f"A stop flag already exists: {args.stop_file}. Review/remove it before rearming.")
     if args.capture_rate <= 0 or args.hop <= 0 or args.hits < 1 or args.min_rms < 0:
         parser.error("capture-rate, hop and hits must be positive; min-rms nonnegative")
-    detector = ShimmerDetector(args.model, threshold=args.threshold)
-    if args.hop > detector.config.seconds:
+    settings = json.loads(args.settings.read_text(encoding="utf-8")) if args.settings else {}
+    options = DetectionOptions.from_settings(settings)
+    protected = parse_names(settings.get("stop_names", "")) if options.names else {}
+    if args.auto_run:
+        try:
+            options.validate(protected)
+        except ValueError as exc:
+            parser.error(str(exc))
+    detector = options.load_detector(args.model, args.threshold)
+    audio_config = detector.config if detector is not None else AudioConfig()
+    shimmer_threshold = detector.threshold if detector is not None else 0.5
+    if args.hop > audio_config.seconds:
         parser.error("hop cannot exceed the model window")
     # Integer resampling ratios keep capture/inference windows aligned with no drift.
     frames = round(args.capture_rate * args.hop)
-    model_frames = round(detector.config.sample_rate * args.hop)
-    if frames < 1 or model_frames < 1 or frames * detector.config.sample_rate != model_frames * args.capture_rate:
+    model_frames = round(audio_config.sample_rate * args.hop)
+    if frames < 1 or model_frames < 1 or frames * audio_config.sample_rate != model_frames * args.capture_rate:
         parser.error("hop must represent an exact number of samples at both sample rates")
     speaker = next((s for s in speakers if s.id == args.speaker), None) if args.speaker else sc.default_speaker()
     if speaker is None:
         parser.error("Output device not found; run --list-devices")
-    latch = DetectionLatch(detector.threshold, args.hits, args.min_rms)
-    journal = EncounterJournal(args.stop_file.parent / "encounters.jsonl")
+    latch = DetectionLatch(shimmer_threshold, args.hits, args.min_rms)
+    journal = EncounterJournal(args.event_dir / "encounters.jsonl")
     policy = None
     scan_gate = ClickScanGate()
-    settings = json.loads(args.settings.read_text(encoding="utf-8")) if args.settings else {}
     try:
         backup_delay = validate_backup_delay(args.backup_delay if args.backup_delay is not None else settings.get("backup_delay", 8.0))
     except ValueError as exc:
         parser.error(str(exc))
-    verify_names = settings.get("verify_names", False)
-    detect_corrupted = settings.get("detect_corrupted", False)
-    screen_checks = verify_names or detect_corrupted
-    protected = parse_names(settings.get("stop_names", ""))
+    verify_names = options.names
+    detect_corrupted = options.corrupted
+    screen_checks = args.auto_run
     requests, vision_results = queue.Queue(maxsize=1), queue.Queue()
     vision_thread = None
     engine = None
@@ -129,7 +135,7 @@ def main():
     if screen_checks:
         if not settings.get("name_region"):
             parser.error("Name/color checks require a selected name-header region")
-    if verify_names:
+    if screen_checks:
         engine = make_engine()  # Fail before recording or clicking if OCR is unavailable.
     if args.auto_run:
         import pyautogui as ag
@@ -150,26 +156,24 @@ def main():
     # Keep capture samples together before resampling to avoid per-chunk filter edges.
     blocks = deque()
     buffered = 0
-    needed = round(detector.config.seconds * args.capture_rate)
+    needed = round(audio_config.seconds * args.capture_rate)
     captured = 0
-    print(f"Monitoring {speaker.name}; window={detector.config.seconds}s, "
-          f"hop={args.hop}s, threshold={detector.threshold:.6f}, hits={args.hits}", flush=True)
+    print(f"Monitoring {speaker.name}; window={audio_config.seconds}s, "
+          f"hop={args.hop}s, threshold={shimmer_threshold:.6f}, hits={args.hits}", flush=True)
     worker.start()
     if args.auto_run and screen_checks:
         vision_thread = threading.Thread(target=vision_worker,
             args=(settings["name_region"], protected, requests, vision_results, stopped, engine,
-                  detect_corrupted, verify_names, args.stop_file.parent / "ocr_unknown"), daemon=True)
+                  detect_corrupted, True, args.event_dir / "ocr_unknown", options.names), daemon=True)
         vision_thread.start()
 
     def stop_event(kind, reason, name=""):
         if name and journal.current:
             journal.name_read(kind, name)
         event = journal.record(kind, reason=reason, score=score)
-        args.stop_file.parent.mkdir(parents=True, exist_ok=True)
-        with args.stop_file.open("x", encoding="utf-8") as flag:
-            json.dump(event, flag, indent=2)
+        args.event_dir.mkdir(parents=True, exist_ok=True)
         print(json.dumps(event), flush=True)
-        save_audio(args.event_audio, wave, detector.config.sample_rate)
+        save_audio(args.event_audio, wave, audio_config.sample_rate)
         if kind in ("legendary", "corrupted"):
             stopped.set()
             notify_rare(lambda event, **fields: print(json.dumps(journal.record(event, **fields)), flush=True),
@@ -200,29 +204,24 @@ def main():
             raw = np.zeros(needed, dtype=np.float32)
             # Left-pad at startup to allow detection before a full window elapses.
             raw[-buffered:] = np.concatenate(blocks)
-            wave = resample_audio(raw, args.capture_rate, detector.config.sample_rate)
-            score, level = detector.probability(wave), rms(wave)
+            wave = resample_audio(raw, args.capture_rate, audio_config.sample_rate)
+            score, level = detector.probability(wave) if detector is not None else None, rms(wave)
+            suspicious = score is not None and score >= shimmer_threshold
             print(json.dumps({"audio_seconds": captured / args.capture_rate,
                               "score": score, "rms": level,
                               "noise_db": 20 * math.log10(max(rms(block), 1e-10))}), flush=True)
-            if latch.update(score, level):
-                event = journal.record("shimmer", score=score, threshold=detector.threshold,
+            if detector is not None and latch.update(score, level):
+                event = journal.record("shimmer", score=score, threshold=shimmer_threshold,
                                        audio_seconds=captured / args.capture_rate, speaker=speaker.name)
-                args.stop_file.parent.mkdir(parents=True, exist_ok=True)
-                # Publish the stop flag before saving optional diagnostic audio.
-                with args.stop_file.open("x", encoding="utf-8") as flag:
-                    json.dump(event, flag, indent=2)
+                args.event_dir.mkdir(parents=True, exist_ok=True)
                 print(json.dumps(event), flush=True)
-                save_audio(args.event_audio, wave, detector.config.sample_rate)
+                save_audio(args.event_audio, wave, audio_config.sample_rate)
                 stopped.set()
                 notify_rare(lambda event, **fields: print(json.dumps(journal.record(event, **fields)), flush=True),
                         exit_position=settings.get("exit_position"))
                 return
             if args.auto_run:
                 now = time.monotonic()
-                if args.stop_file.exists():
-                    print(json.dumps({"event": "paused", "reason": "Existing stop flag"}), flush=True)
-                    return
                 fresh = now - captured_at < 0.5 and chunks.empty() and errors.empty() and not stopped.is_set()
                 noise = onset_gate.update(rms(block), captured_at - len(block) / args.capture_rate)
                 if noise:
@@ -270,8 +269,8 @@ def main():
                             return
                         policy.verify(encounter_id, outcome, observed)
                         print(json.dumps(journal.name_read(outcome, name, **details) | {"outcome": outcome}), flush=True)
-                safe = fresh and score < detector.threshold and latch.consecutive == 0
-                action = policy.decide(time.monotonic(), safe, score >= detector.threshold,
+                safe = fresh and not suspicious and latch.consecutive == 0
+                action = policy.decide(time.monotonic(), safe, suspicious,
                                        scan_ready=not screen_checks or scan_gate.done)
                 if action == "pause":
                     stop_event("paused", "Click skipped: shimmer suspicion, audio backlog, unfinished screen check, or overdue deadline")

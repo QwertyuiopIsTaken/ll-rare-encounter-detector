@@ -4,7 +4,7 @@ import time
 from pathlib import Path
 import json
 
-from encounters import classify_name
+from encounters import classify_name, normalize_name
 from header_color import purple_header_stats
 from ocr_preprocess import crop_diagnosis
 
@@ -45,7 +45,7 @@ def read_name(engine, image):
 
 
 def vision_loop(region, protected, requests, results, stopped, engine,
-                detect_corrupted=False, read_names=True, diagnostics_dir=None):
+                detect_corrupted=False, read_names=True, diagnostics_dir=None, match_names=True):
     import mss
     import numpy as np
     with mss.mss() as screen:
@@ -74,7 +74,10 @@ def vision_loop(region, protected, requests, results, stopped, engine,
                 if not read_names:
                     continue
                 text, confidence = read_name(engine, image)
-                outcome, name = classify_name(text, confidence, protected)
+                if match_names:
+                    outcome, name = classify_name(text, confidence, protected)
+                else:
+                    outcome, name = ("not_listed", text.strip()) if normalize_name(text) else ("unreadable", "")
                 details = {"confidence": float(confidence), "click_number": click_number}
                 if diagnostics_dir is not None and (outcome == "unreadable" or name.casefold() == "unknown"):
                     details.update(crop_diagnosis(image))

@@ -68,27 +68,9 @@ python live_detect.py --speaker "OUTPUT_DEVICE_ID" --hits 2
 
 This listens to the default output device, including other applications using that device. It never changes speaker volume or mute. Capture runs independently of inference; an overflow or device error stops monitoring with an error instead of silently dropping audio. Recording starts only when you run the live command. The output device should already be playing at its normal volume, with game music disabled.
 
-The detector checks a rolling four-second window every 0.2 seconds, including left-padded startup windows. Two consecutive positive, non-silent windows trigger by default. It prints a JSON event, creates `runtime/STOP.json`, saves the triggering window as `runtime/detected.wav`, and exits. Processing latency and partial-shimmer performance must be tested on your machine. Correlated overlapping windows do not provide independent confirmations.
+The detector checks a rolling four-second window every 0.2 seconds, including left-padded startup windows. Two consecutive positive, non-silent windows trigger by default. It prints a JSON event, saves the triggering window as `runtime/detected.wav`, and exits. Processing latency and partial-shimmer performance must be tested on your machine. Correlated overlapping windows do not provide independent confirmations.
 
-In monitoring-only mode, your separate automation must honor the stop flag. For example, add this check before every action and during waits:
-
-```python
-from pathlib import Path
-import time
-
-STOP_FILE = Path(r"C:\Users\ricky\ll-rare-encounter-detector\runtime\STOP.json")
-
-def interruptible_wait(seconds):
-    end = time.monotonic() + seconds
-    while time.monotonic() < end:
-        if STOP_FILE.exists():
-            raise SystemExit("Shimmer detected; automation stopped")
-        time.sleep(min(0.05, max(0, end - time.monotonic())))
-
-# Check STOP_FILE before every game action as well.
-```
-
-Also stop automation if the detector process exits unexpectedly or stops producing status updates. Review the recorded event before deleting the stop file and rearming. The live command refuses to start with an existing stop flag. `--threshold` overrides calibration and `--hits` changes consecutive-window confirmation; tune these using real recordings.
+The CLI emits JSON events and stops when a selected target is found. Existing `runtime/STOP.json` files are ignored; no new stop flag is created. The GUI can restart after the previous process finishes without deleting any files. A separate external automation should monitor detector events and process health rather than rely on a flag file.
 
 Loopback records all output channels before downmixing, following [SoundCard's Windows/WASAPI guidance](https://soundcard.readthedocs.io/en/stable/). Model training follows PyTorch's [BCEWithLogitsLoss](https://docs.pytorch.org/docs/stable/generated/torch.nn.modules.loss.BCEWithLogitsLoss.html) guidance.
 
@@ -99,10 +81,26 @@ python -m pip install -r requirements-automation.txt
 python main.py
 ```
 
-1. Select the click location (usually Run).
-2. Select the name-header rectangle around the animal name and its colored background.
-3. Enter names to stop for in the textbox, one per line or comma-separated. An empty list is allowed for name logging without name-based stopping.
-4. Set **Delay after encounter**, from **4 to 20 seconds** (default 4). Press Start.
+The GUI is organized into eight tabs:
+
+| Tab | Purpose |
+| --- | --- |
+| Controls | Start/Stop, audio status, and the 15-second window-close countdown |
+| Locations | Select Run, the name-header rectangle, and the Roblox window X |
+| Targets | Choose listed names, shimmering animals, corrupted animals, or all three |
+| Names | Edit the protected-name textbox, one per line or comma-separated |
+| Timers | Encounter delay (4-20 seconds), backup delay (1-60 seconds), and sound threshold |
+| Keybinds | Apply global Start/Stop shortcuts; defaults are F6/F7 |
+| History | Encounter time, observed name and result; Clear removes this history only |
+| Help | Setup instructions, audio settings, fixed-window precautions and limitations |
+
+Configure Locations, choose at least one target, then Start in Controls. A name-header rectangle is always required because OCR logs names even when listed-name targeting is off. Listed-name targeting requires a nonempty name list. The last enabled target cannot be unchecked; use Select all targets to enable all three. Settings are locked while the process is active. Global shortcuts work while Roblox is focused; choose another shortcut if Windows reports a conflict. Apply shortcuts before use. Stop also cancels a pending automatic window close.
+
+**Optimization:** listed-name matching is skipped when that target is off, but OCR continues for history. Purple pixel analysis is skipped when corrupted targeting is off. When shimmer targeting is off, the model is not loaded and audio windows are not passed to it. Audio capture, sound-onset detection, first and backup clicks, fresh pre-click scans and OCR logging still run in the same order.
+
+History is saved in `runtime/history.json`; the first launch imports existing encounter logs if no history file exists. Clear History persists the empty history so old logs are not imported again, while preserving `runtime/encounters.jsonl`, `runtime/gui.log` and diagnostic screenshots. New records have session IDs so encounter numbers from different runs stay separate.
+
+Before starting, disable in-game background music and ambient sounds, silence other programs, and keep Roblox fixed and unobscured. Avoid moving the mouse while automation runs. These reminders are also in Help.
 
 Both the GUI and CLI enforce this delay range. Older saved settings below 4 seconds are raised to 4 when the GUI opens. The separate wait-before-scanning control is removed; its old saved value is ignored. Scanning now starts **0.5 seconds before each scheduled click**, including the backup: a 5-second first-click delay scans at 4.5 seconds; an 8-second backup delay scans 7.5 seconds after the first click. Settings are saved in `runtime/automation.json`.
 
@@ -118,7 +116,7 @@ Both the first and backup clicks go directly to the selected screen coordinates.
 
 Enable **Stop on corrupted animals (purple header)** in the GUI to detect the purple header shown in the supplied example. This setting is saved and is off by default. Select the header strip containing the animal name **and its colored background**, excluding the health/energy bars and level area. The same rectangle is used for OCR and color detection. Normal blue headers do not trigger this check.
 
-The color check runs on each scheduled name-region capture, starting 0.5 seconds before each click. It requires purple to cover at least 30% of the selected rectangle and at least 65% of its sufficiently saturated, non-dark pixels. White lettering and dark scenery are excluded from the color comparison. It runs before OCR and can independently stop an animal that makes no shimmer or whose name is unreadable. Name reading can be disabled while purple detection remains enabled; no OCR model is loaded in that mode. A corrupted detection stops the process, preventing both first and backup clicks, saves `runtime/STOP.json`, and logs an event with `event: "corrupted"`. The logged name can be unknown if color detection stops the process before any OCR read.
+The color check runs on each scheduled name-region capture, starting 0.5 seconds before each click. It requires purple to cover at least 30% of the selected rectangle and at least 65% of its sufficiently saturated, non-dark pixels. White lettering and dark scenery are excluded from the color comparison. It runs before OCR and can independently stop an animal that makes no shimmer or whose name is unreadable. OCR remains active for encounter history regardless of target choices. A corrupted detection stops the process, preventing both first and backup clicks, logs an event with `event: "corrupted"`. The logged name can be unknown if color detection stops the process before any OCR read.
 
 Color thresholds were tested against the supplied purple/blue header images and brightness variants. Other lighting, filters, or an incorrectly selected region require an in-game check. Reselect the region if it contains only letters or includes large unrelated areas.
 
@@ -132,9 +130,9 @@ Shimmer detection continues independently throughout the delay and still stops a
 
 When an OCR read has no usable name (or returns literal `unknown`), the exact selected crop is saved under **`runtime/ocr_unknown/`**. Up to two crops can be saved per click, one per failed attempt. Filenames, metadata and log rows identify `click_number` (1 or 2). Each PNG has a JSON sidecar containing the encounter ID, attempt number, selected rectangle, raw returned OCR text and confidence. `name_checked` events include `crop_path` and `diagnostic_path`; these are local files, not full-screen captures. A save failure is logged as `diagnostic_error` and does not change click scheduling. These files help distinguish a wrong crop, transition timing and OCR recognition problems. The uncertain-lettering fallback has been removed: each read uses only the original crop.
 
-Each encounter has an ID. The GUI log `runtime/gui.log` includes encounter, name-read, click and stop events. `runtime/encounters.jsonl` appends these encounter records across runs. Every record carries the encounter ID, best observed name and reading status. Each name-read record also includes raw `ocr_text`; if nothing was read, the name is explicitly `unknown`. A later blank read does not erase a previously observed name. When name checking is disabled, names cannot be read and are logged as unknown. A shimmer stop before the first scan can also have an unknown name. IDs are local to each run; timestamps distinguish sessions.
+Each encounter has an ID. The GUI log `runtime/gui.log` includes encounter, name-read, click and stop events. `runtime/encounters.jsonl` appends these encounter records across runs. Every record carries the encounter ID, best observed name and reading status. Each name-read record also includes raw `ocr_text`; if nothing was read, the name is explicitly `unknown`. A later blank read does not erase a previously observed name. When listed-name targeting is disabled, names are still read and logged but are not matched against the list. A shimmer stop before the first scan can also have an unknown name. IDs are local to each run; timestamps distinguish sessions.
 
-Stop or closing the GUI terminates its automation process. Review a stopped encounter before clearing its saved stop and restarting. The GUI must not cover the click position or name rectangle.
+Stop or closing the GUI terminates its automation process. Review a stopped encounter, then press Start when ready. No flag deletion is needed. The GUI must not cover the click position or name rectangle.
 
 The CLI equivalent using saved GUI settings is:
 
@@ -142,17 +140,17 @@ The CLI equivalent using saved GUI settings is:
 python live_detect.py --auto-run --settings runtime/automation.json --click-position 1000 750 --run-delay 5 --backup-delay 8
 ```
 
-CLI coordinates and first-click delay come from the arguments. `--backup-delay` overrides the saved backup delay; otherwise its saved value or the 8-second default is used. The settings supply the name region, stop-list text, name-check toggle and noise threshold. The purple-header toggle is independent of name reading. Without a settings file, automation is audio-only; without `--auto-run`, the CLI only monitors audio. Ctrl+C stops the CLI and PyAutoGUI's corner fail-safe remains enabled. In-game OCR accuracy and transition timing require manual testing.
+CLI coordinates and first-click delay come from the arguments. `--backup-delay` overrides the saved backup delay; otherwise its saved value or the 8-second default is used. The settings supply the name region, stop-list text, name-check toggle and noise threshold. The purple-header toggle is independent of name reading. GUI automation always reads names, so supply its saved settings and selected header region when using `--auto-run`. Without `--auto-run`, the CLI can monitor audio only. Ctrl+C stops the CLI and PyAutoGUI's corner fail-safe remains enabled. In-game OCR accuracy and transition timing require manual testing.
 
 ## Rare-animal alarm and unattended window close
 
-Use **Select window close button** in the GUI, then click the Roblox window's **X/close button** in the overlay. This stores its screen coordinates; the selection click is intercepted and does not close the game. Use windowed mode so the X button is visible, and keep the Roblox window in the same position and size. **Disable auto-exit** clears the saved target. Without an exit location, notifications are alarm-only. The location is saved as `exit_position` in `runtime/automation.json`, separately from the Run-button position.
+Use **Select location** under **Roblox window close (X)** in Locations, then click the Roblox window's **X/close button** in the overlay. This stores its screen coordinates; the selection click is intercepted and does not close the game. Use windowed mode so the X button is visible, and keep the Roblox window in the same position and size. **Disable auto-exit** clears the saved target. Without an exit location, notifications are alarm-only. The location is saved as `exit_position` in `runtime/automation.json`, separately from the Run-button position.
 
 A shimmer, protected-name match or purple-header detection stops automation and starts a five-second beep alarm. It then waits ten more seconds. If the user has not moved the mouse during either phase, the program **clicks the selected window-close location once**. The main program no longer sends Esc, L or Enter. Operational pauses and OCR/capture errors do not trigger automatic closing.
 
 Moving the mouse during either phase permanently cancels automatic closing for that alert, even if the mouse returns to its starting position. The alarm still finishes its five seconds. Movement is polled about every 50 milliseconds. At click time, Roblox Player must be focused and the selected point must belong to that window. A moved or obscured target, another focused app, invalid/missing coordinates, or alarm playback failure cancels the click. A browser's Roblox page is not treated as Roblox Player. System volume and mute settings are not changed.
 
-The GUI displays alert/cancellation/close status and remains responsive. Stop or closing the GUI terminates the waiting detector process. The saved stop flag remains and prevents automatic rearming. Logs include `rare_alert`, `auto_exit_cancelled`, and `auto_exit_clicked`. The final event means the click was sent, not that closure was visually verified. The standalone `test_roblox_exit.py` remains a keyboard diagnostic only and is not used by the main program.
+The Controls tab displays alert/cancellation/close status and a countdown from 15 seconds, aligned to the backend close deadline. Stop or closing the GUI terminates the waiting detector process. Start becomes available again when the process ends; no flag cleanup is required. Logs include `rare_alert`, `auto_exit_cancelled`, and `auto_exit_clicked`. The final event means the click was sent, not that closure was visually verified. The standalone `test_roblox_exit.py` remains a keyboard diagnostic only and is not used by the main program.
 
 No additional packages are required. Countdown timing, mouse cancellation, target protection and coordinate clicking are covered by simulated tests. Actual window closure needs a manual in-game test; no real close-button clicks were issued during implementation.
 
