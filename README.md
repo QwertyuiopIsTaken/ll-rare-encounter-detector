@@ -1,6 +1,12 @@
+<p align="center">
+  <img src="assets/logos/soundwave-sparkle.png" alt="Sound wave turning into a gold sparkle" width="180">
+</p>
+
 # Loomian Encounter Detector
 
 Launch the desktop application with `python main.py` from the repository root. You can also use `python -m encounter_detector`.
+
+For a source checkout, install `requirements-automation.txt` for the full GUI. Shimmer detection also needs a trained `saved_models/shimmer.pt`: this checkpoint exists in the development workspace but is Git-ignored, so cloning alone does not supply it. Train it using the instructions below or obtain a separately supplied checkpoint from the project maintainer. Names/corrupted-only monitoring can run with shimmer targeting disabled.
 
 ## Project layout
 

@@ -1,6 +1,6 @@
 # Logo concepts
 
-Three separate concepts generated with the built-in imagegen tool. These are design candidates; the desktop application icon has not been changed.
+Three separate concepts generated with the built-in imagegen tool. The sound-wave sparkle is the selected logo, used by the desktop window and the main README. The other two remain alternative concepts.
 
 | Concept | Preview |
 | --- | --- |

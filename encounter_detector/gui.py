@@ -61,6 +61,14 @@ class AutomationGUI:
         self.history = EncounterHistory(ROOT / "runtime/history.json")
         self.history_dirty, self.last_history_save = False, time.monotonic()
         window.title("Loomian Encounter Detector")
+        self.window_icons = []
+        icon_path = ROOT / "assets/logos/soundwave-sparkle.png"
+        if icon_path.is_file():
+            logo = tk.PhotoImage(master=window, file=str(icon_path))
+            self.window_icons = [logo.subsample(max(1, round(logo.width() / size)))
+                                 for size in (16, 32, 48, 64)]
+            # Tk needs these image references retained for the window lifetime.
+            window.iconphoto(True, *self.window_icons)
         window.geometry("880x680")
         window.minsize(760, 580)
         window.option_add("*Font", "{Segoe UI} 10")
