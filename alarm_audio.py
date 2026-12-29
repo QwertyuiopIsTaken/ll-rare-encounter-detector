@@ -81,6 +81,16 @@ def start_alarm(settings, stop=None, done=None):
     # countdown can cancel closing instead of crashing the notification path.
     settings.validate(check_file=False)
     failed = threading.Event()
+    # SoundCard initializes COM on its first importing thread. Import on the
+    # caller (normally the GUI/main thread) before initializing the worker:
+    # its Windows backend incorrectly rejects S_FALSE from a second COM init.
+    try:
+        import soundcard as sc
+    except Exception:
+        failed.set()
+        if done is not None:
+            done.set()
+        return failed
 
     def play():
         com = None
@@ -95,7 +105,6 @@ def start_alarm(settings, stop=None, done=None):
                 if com.CoInitializeEx(None, 0) < 0:
                     com = None
                     raise OSError("Could not initialize alarm audio thread")
-            import soundcard as sc
             if settings.audio_path:
                 import soundfile as sf
                 source = sf.SoundFile(settings.audio_path)

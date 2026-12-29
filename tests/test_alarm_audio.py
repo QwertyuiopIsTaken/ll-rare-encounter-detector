@@ -1,5 +1,6 @@
 import tempfile
 import threading
+import builtins
 from pathlib import Path
 import unittest
 from types import SimpleNamespace
@@ -12,6 +13,44 @@ from alarm_audio import AlarmSettings, apply_volume, audio_chunks, start_alarm
 
 
 class AlarmAudioTests(unittest.TestCase):
+    def test_soundcard_first_import_precedes_worker_com_initialization(self):
+        order = []
+        original_import = builtins.__import__
+        com = Mock()
+        com.CoInitializeEx.side_effect = lambda *args: order.append('worker COM') or 0
+        device = SimpleNamespace(default_speaker=lambda: None)
+        def importing(name, *args, **kwargs):
+            if name == 'soundcard':
+                # Model SoundCard's first-import failure if COM was initialized
+                # already on this thread (the S_FALSE path in its backend).
+                self.assertNotIn('worker COM', order)
+                order.append('SoundCard import')
+                return device
+            return original_import(name, *args, **kwargs)
+        done = threading.Event()
+        with patch('builtins.__import__', side_effect=importing), \
+                patch('ctypes.WinDLL', return_value=com), patch('alarm_audio.threading.Thread') as thread:
+            failed = start_alarm(AlarmSettings(), done=done)
+            self.assertEqual(order, ['SoundCard import'])
+            thread.call_args.kwargs['target']()
+        self.assertEqual(order, ['SoundCard import', 'worker COM'])
+        self.assertTrue(done.is_set())
+        self.assertTrue(failed.is_set())  # No output device in this test.
+        com.CoUninitialize.assert_called_once()
+
+    def test_import_failure_completes_preview_without_launching_worker(self):
+        original_import = builtins.__import__
+        def importing(name, *args, **kwargs):
+            if name == 'soundcard':
+                raise RuntimeError('audio initialization failed')
+            return original_import(name, *args, **kwargs)
+        done = threading.Event()
+        with patch('builtins.__import__', side_effect=importing), patch('alarm_audio.threading.Thread') as thread:
+            failed = start_alarm(AlarmSettings(), done=done)
+        thread.assert_not_called()
+        self.assertTrue(failed.is_set())
+        self.assertTrue(done.is_set())
+
     def test_validation_and_legacy_defaults(self):
         self.assertEqual(AlarmSettings.from_settings({}), AlarmSettings())
         AlarmSettings(5, 5, 0).validate()
