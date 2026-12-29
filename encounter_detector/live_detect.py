@@ -20,6 +20,7 @@ from .encounters import EncounterOnset, EncounterPolicy, parse_names, EncounterJ
 from .name_vision import make_engine, vision_worker
 from .rare_alert import notify_rare
 from .alarm_audio import AlarmSettings
+from .paths import data_root, model_path
 
 
 class DetectionLatch:
@@ -69,7 +70,7 @@ def capture_loop(device_id, sample_rate, frames, output, stopped, errors, timest
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--model", type=Path, default=Path("saved_models/shimmer.pt"))
+    parser.add_argument("--model", type=Path, default=model_path())
     parser.add_argument("--list-devices", action="store_true")
     parser.add_argument("--speaker", help="Exact output device id from --list-devices")
     parser.add_argument("--capture-rate", type=int, default=48000)
@@ -77,8 +78,8 @@ def main():
     parser.add_argument("--hits", type=int, default=2, help="Consecutive positive windows before stop")
     parser.add_argument("--threshold", type=float)
     parser.add_argument("--min-rms", type=float, default=1e-5)
-    parser.add_argument("--event-dir", type=Path, default=Path("runtime"))
-    parser.add_argument("--event-audio", type=Path, default=Path("runtime/detected.wav"))
+    parser.add_argument("--event-dir", type=Path, default=data_root() / "runtime")
+    parser.add_argument("--event-audio", type=Path, default=data_root() / "runtime/detected.wav")
     parser.add_argument("--auto-run", action="store_true", help="Click a user-selected position while shimmer is absent")
     parser.add_argument("--click-position", nargs=2, type=int, metavar=("X", "Y"), help="Use coordinates instead of the click-to-select overlay")
     parser.add_argument("--run-delay", type=float, default=4.0, help="Seconds from encounter sound onset to its first click (4 to 20)")

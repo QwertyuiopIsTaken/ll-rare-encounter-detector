@@ -20,8 +20,9 @@ from .encounter_history import EncounterHistory
 from .encounters import parse_names, EncounterOnset
 from .global_hotkeys import GlobalHotkeys
 from .run_automation import validate_interval, validate_backup_delay
+from .paths import data_root, resource_root, model_path, worker_command
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = data_root()
 
 
 class AutomationGUI:
@@ -62,7 +63,7 @@ class AutomationGUI:
         self.history_dirty, self.last_history_save = False, time.monotonic()
         window.title("Loomian Encounter Detector")
         self.window_icons = []
-        icon_path = ROOT / "assets/logos/soundwave-sparkle.png"
+        icon_path = resource_root() / "assets/logos/soundwave-sparkle.png"
         if icon_path.is_file():
             logo = tk.PhotoImage(master=window, file=str(icon_path))
             self.window_icons = [logo.subsample(max(1, round(logo.width() / size)))
@@ -420,8 +421,10 @@ The first successful flee cannot be undone by a later backup scan. Verify crop s
             if self.position is None or self.region is None:
                 raise ValueError("Select the Run location and name-header rectangle in Locations. OCR is required for history.")
             path = self.save_settings()
-            command = [sys.executable, "-u", "-m", "encounter_detector.live_detect", "--auto-run", "--click-position",
-                       *(str(value) for value in self.position), "--run-delay", str(interval), "--backup-delay", str(backup), "--settings", str(path)]
+            command = worker_command(["--auto-run", "--click-position", *self.position,
+                "--run-delay", interval, "--backup-delay", backup, "--settings", path,
+                "--model", model_path(), "--event-dir", ROOT / "runtime",
+                "--event-audio", ROOT / "runtime/detected.wav"])
             self.process = subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                 text=True, encoding="utf-8", env=os.environ | {"PYTHONIOENCODING": "utf-8"},
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))

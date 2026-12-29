@@ -6,6 +6,12 @@
 
 Launch the desktop application with `python main.py` from the repository root. You can also use `python -m encounter_detector`.
 
+## Windows download
+
+The [Windows beta release](https://github.com/QwertyuiopIsTaken/ll-rare-encounter-detector/releases/tag/v0.1.0-beta.1) provides a ZIP containing the executable, Python runtime, dependencies, trained shimmer checkpoint, offline OCR models and logo. Extract the **entire** ZIP, then double-click `LoomianEncounterDetector.exe`. Keep its `_internal` folder beside it. No Python installation is required. The repository and its releases are private, so downloads require repository access.
+
+The packaged app stores your settings and logs in `%LOCALAPPDATA%\LoomianEncounterDetector\runtime`. It starts with fresh settings; configure your screen locations before Start. Source checkouts continue using the project's `runtime/` folder. This is an unsigned prerelease, tested with the extracted executable and Python excluded from its launch environment, rather than on a clean Windows installation. See [Windows release instructions](docs/WINDOWS_RELEASE.md) and [build instructions](docs/BUILDING_WINDOWS.md).
+
 For a source checkout, install `requirements-automation.txt` for the full GUI. Shimmer detection also needs a trained `saved_models/shimmer.pt`: this checkpoint exists in the development workspace but is Git-ignored, so cloning alone does not supply it. Train it using the instructions below or obtain a separately supplied checkpoint from the project maintainer. Names/corrupted-only monitoring can run with shimmer targeting disabled.
 
 ## Project layout
