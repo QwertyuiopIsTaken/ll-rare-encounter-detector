@@ -5,15 +5,12 @@ from rare_alert import run_alert
 
 class RareAlertTests(unittest.TestCase):
     def simulate(self, movement=None, foreground=None, alarm_error=False,
-                 exit_positions={"menu": (20, 20), "leave": (400, 500), "confirm": (700, 600)}, point_window=42):
+                 exit_position=(1900, 10), point_window=42):
         now, clicks, events = [0.0], [], []
         class Mouse:
-            point = (100, 100)
             def position(self):
-                return (self.point[0] + 1, self.point[1]) if movement and movement(now[0]) else self.point
-            def click(self, x, y, **kwargs):
-                clicks.append(((x, y), now[0]))
-                self.point = (x, y)
+                return (101, 100) if movement and movement(now[0]) else (100, 100)
+            def click(self, x, y, **kwargs): clicks.append(((x, y), now[0]))
             def press(self, *args, **kwargs): raise AssertionError("No keyboard exit allowed")
         failure = threading.Event()
         if alarm_error: failure.set()
@@ -21,14 +18,15 @@ class RareAlertTests(unittest.TestCase):
         run_alert(Mouse(), lambda: foreground(now[0]) if foreground else 42, emit,
                   alarm=lambda: failure, clock=lambda: now[0],
                   sleep=lambda seconds: now.__setitem__(0, now[0] + seconds),
-                  exit_positions=exit_positions, window_at=lambda point: point_window(point) if callable(point_window) else point_window)
+                  exit_position=exit_position, window_at=lambda _: point_window)
         return clicks, events, now[0]
 
     def test_close_click_after_five_second_alarm_and_ten_more_seconds(self):
         clicks, events, _ = self.simulate()
-        self.assertEqual([point for point, _ in clicks], [(20, 20), (400, 500), (700, 600)])
+        self.assertEqual(len(clicks), 1)
+        self.assertEqual(clicks[0][0], (1900, 10))
         self.assertAlmostEqual(clicks[0][1], 15)
-        self.assertEqual(events[-1][0], "auto_exit_complete")
+        self.assertEqual(events[-1][0], "auto_exit_clicked")
 
     def test_movement_during_beeps_cancels_even_if_mouse_returns(self):
         clicks, events, ended = self.simulate(movement=lambda t: 2 <= t < 3)
@@ -51,7 +49,7 @@ class RareAlertTests(unittest.TestCase):
         self.assertIn("obscured", events[-1][1]["reason"])
 
     def test_no_selected_target_is_alarm_only(self):
-        clicks, events, _ = self.simulate(exit_positions=None)
+        clicks, events, _ = self.simulate(exit_position=None)
         self.assertEqual(clicks, [])
         self.assertIn("alarm only", events[-1][1]["reason"])
 
@@ -60,30 +58,9 @@ class RareAlertTests(unittest.TestCase):
 
     def test_roblox_can_be_focused_after_alarm_begins(self):
         clicks, _, _ = self.simulate(foreground=lambda t: None if t < 1 else 42)
-        self.assertEqual(len(clicks), 3)
+        self.assertEqual(len(clicks), 1)
 
     def test_invalid_target_cancels_without_click(self):
-        clicks, events, _ = self.simulate(exit_positions={"menu": (1,), "leave": (2, 3), "confirm": (4, 5)})
+        clicks, events, _ = self.simulate(exit_position=(1,))
         self.assertEqual(clicks, [])
-        self.assertEqual(events[-1][1]["reason"], "Invalid exit locations")
-
-    def test_partial_setup_cannot_execute_even_first_step(self):
-        clicks, _, _ = self.simulate(exit_positions={"menu": (20, 20)})
-        self.assertEqual(clicks, [])
-
-    def test_mouse_movement_between_steps_cancels_remaining_clicks(self):
-        clicks, _, _ = self.simulate(movement=lambda t: t >= 15.5)
-        self.assertEqual(len(clicks), 1)
-
-    def test_focus_change_between_steps_cancels_remaining_clicks(self):
-        clicks, _, _ = self.simulate(foreground=lambda t: 42 if t < 15.5 else None)
-        self.assertEqual(len(clicks), 1)
-
-    def test_covered_second_button_is_not_clicked(self):
-        clicks, _, _ = self.simulate(point_window=lambda point: 99 if point == (400, 500) else 42)
-        self.assertEqual(len(clicks), 1)
-
-    def test_menu_render_waits_are_one_second(self):
-        clicks, _, _ = self.simulate()
-        self.assertAlmostEqual(clicks[1][1] - clicks[0][1], 1)
-        self.assertAlmostEqual(clicks[2][1] - clicks[1][1], 1)
+        self.assertEqual(events[-1][1]["reason"], "Invalid window-close location")
