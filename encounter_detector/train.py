@@ -11,9 +11,9 @@ import torch
 from torch import nn
 from torch.utils.data import DataLoader
 
-from cnn import CNNNetwork
-from features import AudioConfig
-from transition_dataset import ShimmerDataset, read_manifest
+from .cnn import CNNNetwork
+from .features import AudioConfig
+from .transition_dataset import ShimmerDataset, read_manifest
 
 
 def metrics(labels, scores, threshold):

@@ -1,5 +1,5 @@
 """Launch the desktop control panel."""
-from gui import main
+from encounter_detector.gui import main
 
 if __name__ == "__main__":
     main()

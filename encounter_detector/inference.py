@@ -6,9 +6,9 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from audio_utils import fixed_window, load_audio, window_starts
-from cnn import CNNNetwork
-from features import AudioConfig, LogMel
+from .audio_utils import fixed_window, load_audio, window_starts
+from .cnn import CNNNetwork
+from .features import AudioConfig, LogMel
 
 
 class ShimmerDetector:
