@@ -23,3 +23,5 @@ python -m tools.github_release --tag v0.1.0-beta.1 --target YOUR_PUSHED_COMMIT -
 ```
 
 The publisher creates a draft, uploads both assets, and only then publishes it as a prerelease. If an upload fails, the draft remains unpublished; a retry resumes only matching assets/commit, and never replaces a published release. Repository visibility is unchanged. The publisher is specific to this project's GitHub repository.
+
+After the maintainer confirmed the initial packaged app worked, the existing release was marked stable and latest on GitHub. Its original beta tag, artifact names and checksums were preserved. For future builds, keep the initial prerelease workflow, then promote a successfully tested release through GitHub's release settings.

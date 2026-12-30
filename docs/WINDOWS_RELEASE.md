@@ -1,4 +1,4 @@
-# Windows prerelease
+# Windows release
 
 1. Extract the entire ZIP into a normal folder, such as Downloads or Documents.
 2. Open the extracted LoomianEncounterDetector folder and double-click LoomianEncounterDetector.exe.
@@ -11,7 +11,7 @@ Settings, history, logs and unknown OCR crops are saved under:
 
 Use windowed Roblox and select its Run button, name header and optional window X location. Keep Roblox fixed and unobscured. Turn background music and ambient sounds off, and keep other programs silent. The program captures speaker output, so sounds from other apps or nearby players may trigger encounters. Mouse movement during a target alert cancels automatic window closing. Use Test alarm to preview audio without detection or closing Roblox.
 
-This is an unsigned beta build. Basic bundle diagnostics are run on the developer's Windows machine with Python excluded from the launch environment; this does not replace testing on a clean Windows installation or real gameplay. The model's synthetic test results do not establish live-game accuracy.
+The maintainer confirmed the packaged app works and promoted the existing build to a stable release. Its original beta build tag, filenames, embedded version and executable are retained so existing downloads and checksums stay valid. This is an unsigned build. Basic bundle diagnostics were run on the developer's Windows machine with Python excluded from the launch environment; clean-install testing remains unverified. The model's synthetic test results do not establish live-game accuracy.
 
 Optional offline diagnostics, from a terminal in the extracted folder:
 LoomianEncounterDetector.exe --self-test --report self-test.json

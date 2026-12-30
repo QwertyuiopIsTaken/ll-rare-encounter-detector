@@ -1,5 +1,5 @@
 -r requirements-automation.txt
-# Direct dependency versions used for the first Windows beta.
+# Direct dependency versions used for the first Windows build.
 numpy==1.26.4
 scipy==1.16.3
 torch==2.2.2
