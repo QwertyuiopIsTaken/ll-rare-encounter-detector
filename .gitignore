@@ -13,6 +13,9 @@ examples/
 .pytest_cache/
 .coverage
 htmlcov/
+build/
+dist/
+release/
 .idea/
 .vscode/
 
